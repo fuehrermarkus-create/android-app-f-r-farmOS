@@ -86,8 +86,6 @@ class FeldarbeitForm extends FormBase {
       '#options' => array_map(fn($a) => $a[0], self::ARBEITEN),
       '#default_value' => $arbeit,
       '#attributes' => ['class' => ['rh-auswahlknoepfe', 'rh-auswahlknoepfe--gross']],
-      '#prefix' => '<div class="rh-knopfgruppe">',
-      '#suffix' => '</div>',
     ];
     $form['zeit'] = [
       '#type' => 'datetime',
@@ -123,8 +121,6 @@ class FeldarbeitForm extends FormBase {
         '#options' => array_combine(self::DUENGERARTEN, self::DUENGERARTEN),
         '#default_value' => $alt['duengung']['duengerart'] ?? NULL,
         '#attributes' => ['class' => ['rh-auswahlknoepfe']],
-        '#prefix' => '<div class="rh-knopfgruppe">',
-        '#suffix' => '</div>',
       ],
       'menge' => $this->menge($alt['duengung'] ?? [], ['m³' => 'm³', 't' => 't', 'kg' => 'kg'], 'Ausgebrachte Menge',
         'Gülle: m³, Mist: t, Mineraldünger: kg. „Gesamt“ wird nach der Fläche auf die Felder aufgeteilt.'),
@@ -245,8 +241,6 @@ class FeldarbeitForm extends FormBase {
         '#options' => array_combine(array_keys(self::ERNTE_EINHEITEN), array_keys(self::ERNTE_EINHEITEN)),
         '#default_value' => $alt['ernte']['einheit'] ?? 'Fuhren',
         '#attributes' => ['class' => ['rh-auswahlknoepfe']],
-        '#prefix' => '<div class="rh-knopfgruppe">',
-        '#suffix' => '</div>',
         '#description' => 'Die Menge je Feld gibst du im nächsten Schritt ein, z. B. 3 Fuhren hier und 7 dort.',
       ],
       'ladewagen' => [
@@ -394,8 +388,6 @@ class FeldarbeitForm extends FormBase {
         '#options' => ['ha' => 'je ha', 'gesamt' => 'gesamt für alle Felder'],
         '#default_value' => $alt['menge']['bezug'] ?? 'ha',
         '#attributes' => ['class' => ['rh-auswahlknoepfe']],
-        '#prefix' => '<div class="rh-knopfgruppe">',
-        '#suffix' => '</div>',
       ];
     }
     return $teil;
