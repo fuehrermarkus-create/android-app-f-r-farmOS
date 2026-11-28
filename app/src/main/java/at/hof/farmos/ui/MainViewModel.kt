@@ -249,6 +249,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Mehrere Felder auf einmal: ein Eintrag je Feld, Fotos nur am ersten. */
+    fun createFieldWorks(drafts: List<FieldWorkDraft>) {
+        if (drafts.isEmpty()) return
+        val label = drafts.first().work.label
+        safeLaunch("$label speichern") {
+            withContext(Dispatchers.IO) {
+                drafts.forEach { d ->
+                    d.photos.forEach { path ->
+                        PhotoStore.writeMeta(path, d.timestamp, null, null, "${d.work.label} ${d.field?.name.orEmpty()}")
+                    }
+                }
+            }
+            drafts.forEach { repo.createFieldWork(it) }
+            afterLocalChange(if (drafts.size == 1) "$label gespeichert" else "$label für ${drafts.size} Felder gespeichert")
+        }
+    }
+
     // ---------------------------------------------------------------- Nextcloud
 
     private val _ncStatus = MutableStateFlow<String?>(null)

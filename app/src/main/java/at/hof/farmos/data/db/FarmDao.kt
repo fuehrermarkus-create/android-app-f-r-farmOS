@@ -179,6 +179,9 @@ abstract class FarmDao {
     @Query("UPDATE locations SET flags = :flags WHERE id = :id")
     abstract suspend fun setFlags(id: String, flags: String)
 
+    @Query("UPDATE locations SET status = :status WHERE id = :id")
+    abstract suspend fun setLocationStatus(id: String, status: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun upsertLocation(item: LocationEntity)
 

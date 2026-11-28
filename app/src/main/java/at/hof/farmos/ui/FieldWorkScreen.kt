@@ -54,6 +54,10 @@ import at.hof.farmos.data.AssetRef
 import at.hof.farmos.data.FieldWork
 import at.hof.farmos.data.FieldWorkDraft
 import at.hof.farmos.data.eppoFor
+import at.hof.farmos.data.BALLEN_DURCHMESSER
+import at.hof.farmos.data.LADEWAGEN
+import at.hof.farmos.data.N_RICHTWERTE
+import at.hof.farmos.data.ballenVolumen
 import at.hof.farmos.photo.PhotoStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -70,7 +74,7 @@ private fun unitsFor(work: FieldWork): List<String> = when (work) {
     FieldWork.SEEDING -> listOf("kg/ha", "Körner/m²", "kg")
     FieldWork.SPRAYING -> listOf("l/ha", "kg/ha", "l", "kg")
     FieldWork.FERTILIZING -> listOf("kg/ha", "m³/ha", "t/ha", "kg", "m³", "t")
-    FieldWork.HARVEST -> listOf("t", "dt/ha", "t/ha", "dt", "kg", "Ballen")
+    FieldWork.HARVEST -> HARVEST_UNITS
 }
 
 /** Aussaat, Pflanzenschutz, Düngung und Ernte – jeweils nur mit den passenden Feldern. */
@@ -94,7 +98,21 @@ fun FieldWorkScreen(
     // Feld: vorgegeben oder – wenn von einer Kultur aus geöffnet – deren Standort
     val startField = preField ?: plants.firstOrNull { it.id in prePlants }
         ?.locationIds?.split(",")?.firstOrNull { it.isNotBlank() }
-    var fieldId by rememberSaveable { mutableStateOf(startField) }
+    var fieldIds by rememberSaveable { mutableStateOf<List<String>>(ArrayList(listOfNotNull(startField))) }
+    // je Feld: bearbeitete Fläche und (Ernte) Menge
+    var areas by rememberSaveable { mutableStateOf<Map<String, String>>(HashMap()) }
+    var harvestAmounts by rememberSaveable { mutableStateOf<Map<String, String>>(HashMap()) }
+    // Ernte
+    var harvestGood by rememberSaveable { mutableStateOf("") }
+    var cut by rememberSaveable { mutableStateOf<Int?>(null) }
+    var wagon by rememberSaveable { mutableStateOf<String?>(null) }
+    var wagonVol by rememberSaveable { mutableStateOf("") }
+    var baleD by rememberSaveable { mutableStateOf<Double?>(null) }
+    var weightPer by rememberSaveable { mutableStateOf("") }
+    var weightUnit by rememberSaveable { mutableStateOf("t") }
+    var moisture by rememberSaveable { mutableStateOf("") }
+    var endCrop by rememberSaveable { mutableStateOf(false) }
+    var nSource by rememberSaveable { mutableStateOf<String?>(null) }
     var plantIds by rememberSaveable { mutableStateOf<List<String>>(ArrayList(prePlants)) }
     var plantsEdited by rememberSaveable { mutableStateOf(prePlants.isNotEmpty()) }
     var crop by rememberSaveable { mutableStateOf("") }
@@ -126,8 +144,16 @@ fun FieldWorkScreen(
     var showDate by remember { mutableStateOf(false) }
     var showTime by remember { mutableStateOf(false) }
 
-    val field = places.firstOrNull { it.id == fieldId }
-    val onField = plants.filter { p -> fieldId != null && fieldId in p.locationIds.split(",") }
+    val chosenFields = places.filter { it.id in fieldIds }
+    val field = chosenFields.singleOrNull()
+    val fieldId = field?.id
+    val multi = chosenFields.size > 1
+    fun plantsOn(id: String) = plants.filter { p -> id in p.locationIds.split(",") }
+    val onField = if (fieldId != null) plantsOn(fieldId) else emptyList()
+    fun areaOf(f: at.hof.farmos.data.db.LocationEntity): Double? =
+        (areas[f.id] ?: f.areaHa?.let { String.format(Locale.GERMAN, "%.2f", it) })
+            ?.replace(',', '.')?.toDoubleOrNull()
+    val totalArea = chosenFields.sumOf { areaOf(it) ?: 0.0 }
     val chosenPlants = plants.filter { it.id in plantIds }
 
     // Vorgaben, sobald das Feld feststeht: Kulturen auf dem Feld, behandelte Fläche = Feldgröße
@@ -153,13 +179,30 @@ fun FieldWorkScreen(
 
     val photo = rememberPhotoCapture { imported -> photos = ArrayList(photos + imported.path) }
 
+    val hUnit = unit
+    val volPerUnit: Double? = when (hUnit) {
+        "Fuhren" -> wagon?.let { LADEWAGEN[it] ?: wagonVol.replace(',', '.').toDoubleOrNull() }
+        "Ballen" -> baleD?.let { ballenVolumen(it) }
+        "m³" -> 1.0
+        else -> null
+    }
+    val tonsPerUnit: Double? = when (hUnit) {
+        "t" -> 1.0
+        "dt" -> 0.1
+        "kg" -> 0.001
+        else -> weightPer.replace(',', '.').toDoubleOrNull()?.let {
+            when (weightUnit) { "dt" -> it / 10; "kg" -> it / 1000; else -> it }
+        }
+    }
+
     val zone = ZoneId.systemDefault()
     val zdt = Instant.ofEpochSecond(ts).atZone(zone)
-    val valid = photo.importing == 0 && field != null && when (work) {
+    val valid = photo.importing == 0 && chosenFields.isNotEmpty() && when (work) {
         FieldWork.SEEDING -> crop.isNotBlank()
         FieldWork.SPRAYING -> material.isNotBlank() && regNo.isNotBlank() && applicator.isNotBlank()
         FieldWork.FERTILIZING -> material.isNotBlank()
-        FieldWork.HARVEST -> true
+        FieldWork.HARVEST -> harvestGood.isNotBlank() &&
+            chosenFields.any { (harvestAmounts[it.id]?.replace(',', '.')?.toDoubleOrNull() ?: 0.0) > 0 }
     }
 
     ScreenScaffold(title = work.label, onBack = onDone) { pad ->
@@ -168,10 +211,20 @@ fun FieldWorkScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // ---- Wo?
-            Section("Feld *")
+            Section("Felder *")
             OutlinedButton(onClick = { showFields = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(field?.let { f -> f.name + (f.areaInfo?.let { " · $it" } ?: "") } ?: "Feld wählen")
+                Text(
+                    when {
+                        chosenFields.isEmpty() -> "Felder wählen (eins oder mehrere)"
+                        field != null -> field.name + (field.areaInfo?.let { " · $it" } ?: "")
+                        else -> "${chosenFields.size} Felder · " + String.format(Locale.GERMAN, "%.2f ha", totalArea)
+                    }
+                )
             }
+            if (multi) Text(
+                chosenFields.joinToString(", ") { it.name },
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline,
+            )
 
             // ---- Was?
             when (work) {
@@ -184,15 +237,30 @@ fun FieldWorkScreen(
                         singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
                 FieldWork.SPRAYING, FieldWork.FERTILIZING, FieldWork.HARVEST -> {
+                    if (work == FieldWork.HARVEST) {
+                        Section("Was wurde geerntet? *")
+                        OutlinedTextField(harvestGood, { harvestGood = it }, label = { Text("z. B. Grassilage, Heu, Weizen") },
+                            singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Suggestions((ERNTEGUT + plantTypes.map { it.name }).distinct(), harvestGood) { harvestGood = it }
+                        Section("Schnitt (Grünland, optional)")
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            (1..5).forEach { c -> FilterChip(cut == c, { cut = if (cut == c) null else c }, { Text("$c. Schnitt") }) }
+                        }
+                    }
                     Section(if (work == FieldWork.HARVEST) "Kultur" else "Kulturen auf dem Feld")
-                    if (onField.isEmpty() && chosenPlants.isEmpty()) {
+                    if (multi) {
+                        Text(
+                            "Die Kulturen werden je Feld automatisch zugeordnet.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline,
+                        )
+                    } else if (onField.isEmpty() && chosenPlants.isEmpty()) {
                         Text(
                             if (field == null) "Zuerst ein Feld wählen."
                             else "Auf diesem Feld ist keine Kultur erfasst (Aussaat erfassen oder ohne Kultur speichern).",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline,
                         )
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!multi) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         (onField + chosenPlants).distinctBy { it.id }.forEach { p ->
                             FilterChip(
                                 selected = p.id in plantIds,
@@ -204,6 +272,23 @@ fun FieldWorkScreen(
                             )
                         }
                         if (plants.isNotEmpty()) AssistChip(onClick = { showPlants = true }, label = { Text("Andere …") })
+                    }
+                    if (work == FieldWork.FERTILIZING) {
+                        Section("Wirtschaftsdünger mit Richtwert")
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            N_RICHTWERTE.forEach { r ->
+                                AssistChip(
+                                    onClick = {
+                                        material = r.name
+                                        fertKind = r.kind
+                                        unit = if (r.unit == "t") "t/ha" else "m³/ha"
+                                        nContent = String.format(Locale.GERMAN, "%.1f", r.mid).removeSuffix(",0")
+                                        nSource = "Richtwert ${fmtN(r.from)}–${fmtN(r.to)} kg N/${r.unit}"
+                                    },
+                                    label = { Text("${r.name} · ${fmtN(r.from)}–${fmtN(r.to)} kg N/${r.unit}") },
+                                )
+                            }
+                        }
                     }
                     if (work != FieldWork.HARVEST) {
                         Section(if (work == FieldWork.SPRAYING) "Pflanzenschutzmittel *" else "Dünger *")
@@ -240,13 +325,65 @@ fun FieldWorkScreen(
                     FieldWork.HARVEST -> "Erntemenge"
                 }
             )
-            OutlinedTextField(
+            if (work != FieldWork.HARVEST) OutlinedTextField(
                 amount, { amount = it }, label = { Text("Menge") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (work == FieldWork.HARVEST) Text("Gezählt in", style = MaterialTheme.typography.bodyMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 unitsFor(work).forEach { u -> FilterChip(unit == u, { unit = u }, { Text(u) }) }
+            }
+            if (multi && work != FieldWork.HARVEST && !unit.endsWith("/ha") && unit != "Körner/m²") {
+                Text(
+                    "Gesamtmenge für alle Felder – wird nach Fläche aufgeteilt.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (work == FieldWork.HARVEST) {
+                if (unit == "Fuhren") {
+                    Text("Ladewagen (Volumen bei mittlerer Pressung)", style = MaterialTheme.typography.bodyMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LADEWAGEN.forEach { (name, vol) ->
+                            FilterChip(wagon == name, { wagon = if (wagon == name) null else name },
+                                { Text("$name · ${fmtN(vol)} m³") })
+                        }
+                        FilterChip(wagon == "andere", { wagon = if (wagon == "andere") null else "andere" }, { Text("anderer") })
+                    }
+                    if (wagon == "andere") OutlinedTextField(
+                        wagonVol, { wagonVol = it }, label = { Text("Volumen je Fuhre (m³)") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (unit == "Ballen") {
+                    Text("Rundballen-Durchmesser (Breite 1,23 m)", style = MaterialTheme.typography.bodyMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BALLEN_DURCHMESSER.forEach { d ->
+                            FilterChip(baleD == d, { baleD = if (baleD == d) null else d }, {
+                                Text(String.format(Locale.GERMAN, "%.2f m · %.2f m³", d, ballenVolumen(d)))
+                            })
+                        }
+                    }
+                }
+                if (unit in listOf("Fuhren", "Ballen", "m³")) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            weightPer, { weightPer = it },
+                            label = { Text("Gewicht je ${if (unit == "Ballen") "Ballen" else if (unit == "m³") "m³" else "Fuhre"} (optional)") },
+                            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f),
+                        )
+                        listOf("t", "dt", "kg").forEach { u -> FilterChip(weightUnit == u, { weightUnit = u }, { Text(u) }) }
+                    }
+                }
+                OutlinedTextField(
+                    moisture, { moisture = it }, label = { Text("Feuchte bzw. TS in % (optional)") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(endCrop, { endCrop = it })
+                    Text("Kultur damit beenden (z. B. Getreide, Mais)")
+                }
             }
             if (work == FieldWork.SPRAYING) {
                 OutlinedTextField(
@@ -259,7 +396,48 @@ fun FieldWorkScreen(
                     singleLine = true, modifier = Modifier.fillMaxWidth(),
                 )
             }
-            OutlinedTextField(
+            if (multi || work == FieldWork.HARVEST) {
+                Section(if (work == FieldWork.HARVEST) "Menge je Feld *" else "Je Feld")
+                val rate = perHaRate(amount, unit, totalArea, multi)
+                chosenFields.forEach { f ->
+                    val a = areaOf(f)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(f.name, modifier = Modifier.weight(1.2f), style = MaterialTheme.typography.bodyMedium)
+                        OutlinedTextField(
+                            areas[f.id] ?: (f.areaHa?.let { String.format(Locale.GERMAN, "%.2f", it) } ?: ""),
+                            { v -> areas = HashMap(areas).apply { put(f.id, v) } },
+                            label = { Text("ha") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(0.8f),
+                        )
+                        if (work == FieldWork.HARVEST) OutlinedTextField(
+                            harvestAmounts[f.id] ?: "",
+                            { v -> harvestAmounts = HashMap(harvestAmounts).apply { put(f.id, v) } },
+                            label = { Text(unit) }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(0.8f),
+                        )
+                    }
+                    val info = if (work == FieldWork.HARVEST) {
+                        val m = harvestAmounts[f.id]?.replace(',', '.')?.toDoubleOrNull()
+                        listOfNotNull(
+                            m?.let { x -> volPerUnit?.let { v -> a?.takeIf { it > 0 }?.let { "${fmtN(x * v / it)} m³/ha" } } },
+                            m?.let { x -> tonsPerUnit?.let { t -> a?.takeIf { it > 0 }?.let { "${fmtN(x * t / it)} t/ha" } } },
+                        ).joinToString(" · ")
+                    } else {
+                        listOfNotNull(
+                            rate?.let { "${fmtN(it)} ${unit.removeSuffix("/ha")}/ha" },
+                            if (work == FieldWork.FERTILIZING) rate?.let { r ->
+                                nContent.replace(',', '.').toDoubleOrNull()?.let { n ->
+                                    "${fmtN(r * if (unit.startsWith("kg")) n / 100 else n)} kg N/ha"
+                                }
+                            } else null,
+                        ).joinToString(" · ")
+                    }
+                    if (info.isNotBlank()) Text(info, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+            if (!multi && work != FieldWork.HARVEST) OutlinedTextField(
                 treated, { treated = it; treatedEdited = true },
                 label = { Text(if (work == FieldWork.HARVEST) "Geerntete Fläche in ha" else "Bearbeitete Fläche in ha") },
                 supportingText = { if (field?.areaHa != null) Text("Vorgabe: ganze Feldgröße") },
@@ -270,15 +448,16 @@ fun FieldWorkScreen(
 
             if (work == FieldWork.FERTILIZING) {
                 Section("Stickstoff (für die Düngeaufzeichnung)")
+                nSource?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline) }
                 OutlinedTextField(
-                    nContent, { nContent = it },
+                    nContent, { nContent = it; nSource = null },
                     label = { Text(nLabel(unit)) },
                     supportingText = { Text("Jahreswirksamer N laut Analyse, Sackaufdruck oder Richtwert") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                nPerHa(amount, unit, nContent, treated)?.let {
+                if (!multi) nPerHa(amount, unit, nContent, treated)?.let {
                     Text("≈ ${String.format(Locale.GERMAN, "%.1f", it)} kg N/ha",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                 }
@@ -377,8 +556,18 @@ fun FieldWorkScreen(
 
             Button(
                 onClick = {
-                    val f = field
-                    if (f != null) vm.createFieldWork(
+                    val rate = perHaRate(amount, unit, totalArea, multi)
+                    val drafts = chosenFields.mapIndexed { i, f ->
+                        val a = areaOf(f)
+                        val fieldPlants = if (work == FieldWork.SEEDING) emptyList()
+                        else if (multi) plantsOn(f.id) else chosenPlants
+                        val amt = when {
+                            work == FieldWork.HARVEST -> null
+                            amount.isBlank() -> null
+                            multi && rate != null -> Amount(fmtPlain(rate), unit.removeSuffix("/ha") + "/ha")
+                            else -> Amount(amount, unit)
+                        }
+                        val hAmount = harvestAmounts[f.id]?.replace(',', '.')?.toDoubleOrNull()
                         FieldWorkDraft(
                             work = work,
                             field = AssetRef(f.id, "asset--${f.kind}", f.name),
@@ -386,26 +575,38 @@ fun FieldWorkScreen(
                             notes = notes.ifBlank { null },
                             cropName = crop.ifBlank { null },
                             variety = variety.ifBlank { null },
-                            plants = if (work == FieldWork.SEEDING) emptyList()
-                            else chosenPlants.map { AssetRef(it.id, "asset--plant", it.name) },
+                            plants = fieldPlants.map { AssetRef(it.id, "asset--plant", it.name) },
                             material = material.ifBlank { null },
-                            amount = amount.ifBlank { null }?.let { Amount(it, unit) },
+                            amount = if (work == FieldWork.HARVEST) hAmount?.let { Amount(fmtPlain(it), unit) } else amt,
                             water = water.ifBlank { null }?.let { Amount(it, "l/ha") },
-                            treatedHa = treated.ifBlank { null },
+                            treatedHa = if (multi || work == FieldWork.HARVEST) a?.let { fmtPlain(it) } else treated.ifBlank { null },
                             reason = reason.ifBlank { null },
-                            photos = photos,
+                            photos = if (i == 0) photos else emptyList(),
                             equipment = machines.filter { it.id in machineIds }
                                 .map { AssetRef(it.id, "asset--equipment", it.name) },
                             applicator = if (work == FieldWork.SPRAYING) applicator.ifBlank { null } else null,
                             registrationNo = regNo.ifBlank { null },
-                            eppo = eppo.ifBlank { null },
+                            eppo = if (multi && !eppoEdited) fieldPlants.firstNotNullOfOrNull { eppoFor(it.subtype) ?: eppoFor(it.name) }
+                            else eppo.ifBlank { null },
                             bbch = bbch.ifBlank { null },
                             fertilizerKind = fertKind,
                             nContent = nContent.ifBlank { null },
                             technique = technique,
                             incorporatedAt = incorporated,
+                            nSource = nSource,
+                            harvestGood = harvestGood.ifBlank { null },
+                            cut = cut,
+                            harvestAmount = hAmount,
+                            harvestUnit = if (work == FieldWork.HARVEST) unit else null,
+                            volumePerUnit = if (work == FieldWork.HARVEST) volPerUnit else null,
+                            wagon = if (unit == "Fuhren") wagon?.takeIf { it != "andere" } else null,
+                            baleDiameter = if (unit == "Ballen") baleD else null,
+                            tonsPerUnit = if (work == FieldWork.HARVEST) tonsPerUnit else null,
+                            moisture = moisture.ifBlank { null },
+                            endCrop = work == FieldWork.HARVEST && endCrop,
                         )
-                    )
+                    }.filter { work != FieldWork.HARVEST || (it.harvestAmount ?: 0.0) > 0 }
+                    vm.createFieldWorks(drafts)
                     if (material.isNotBlank()) vm.prefs.rememberMaterial(
                         material,
                         mapOf(
@@ -414,11 +615,11 @@ fun FieldWorkScreen(
                         ),
                     )
                     if (work == FieldWork.SPRAYING && applicator.isNotBlank()) vm.prefs.applicator = applicator
-                    if (f != null) onDone()
+                    if (drafts.isNotEmpty()) onDone()
                 },
                 enabled = valid,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
-            ) { Text("${work.label} speichern") }
+            ) { Text(if (multi) "${work.label} für ${chosenFields.size} Felder speichern" else "${work.label} speichern") }
             Text(
                 when (work) {
                     FieldWork.SEEDING -> "Legt in farmOS die Kultur an und stellt sie auf das Feld (Aussaat-Log)."
@@ -432,12 +633,13 @@ fun FieldWorkScreen(
     }
 
     if (showFields) {
-        PickerDialog(
-            title = "Feld",
+        MultiPickerDialog(
+            title = "Felder",
             items = places,
+            key = { it.id },
             label = { listOfNotNull(it.name, it.areaInfo).joinToString(" · ") },
-            selected = field,
-            onSelect = { fieldId = it?.id; plantsEdited = false; treatedEdited = false; showFields = false },
+            initial = fieldIds.toSet(),
+            onDone = { fieldIds = ArrayList(it); plantsEdited = false; treatedEdited = false; showFields = false },
             onDismiss = { showFields = false },
         )
     }
@@ -473,6 +675,30 @@ fun FieldWorkScreen(
         TimeDialog(zdt.hour, zdt.minute, onPick = { h, m ->
             ts = zdt.withHour(h).withMinute(m).withSecond(0).toEpochSecond()
         }, onDismiss = { showTime = false })
+    }
+}
+
+private val HARVEST_UNITS = listOf("Fuhren", "Ballen", "t", "dt", "kg", "m³")
+private val ERNTEGUT = listOf(
+    "Grassilage", "Maissilage", "Heu", "Grummet", "Stroh", "Weizen", "Gerste", "Roggen",
+    "Triticale", "Hafer", "Körnermais", "Raps", "Soja", "Kartoffeln",
+)
+
+/** Zahl deutsch mit höchstens 2 Nachkommastellen. */
+private fun fmtN(v: Double): String =
+    String.format(Locale.GERMAN, "%.2f", v).trimEnd('0').trimEnd(',')
+
+/** Zahl für farmOS (Punkt als Dezimalzeichen). */
+private fun fmtPlain(v: Double): String =
+    String.format(Locale.ROOT, "%.4f", v).trimEnd('0').trimEnd('.')
+
+/** Menge je ha: bei /ha-Einheit direkt, bei Gesamtmenge über mehrere Felder nach Fläche aufgeteilt. */
+private fun perHaRate(amount: String, unit: String, totalHa: Double, multi: Boolean): Double? {
+    val a = amount.replace(',', '.').toDoubleOrNull() ?: return null
+    return when {
+        unit.endsWith("/ha") || unit == "Körner/m²" -> a
+        multi && totalHa > 0 -> a / totalHa
+        else -> null
     }
 }
 

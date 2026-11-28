@@ -109,6 +109,18 @@ data class FieldWorkDraft(
     val nContent: String? = null,         // Düngung: kg N je Mengeneinheit (bzw. % N bei kg)
     val technique: String? = null,        // Düngung: Ausbringtechnik
     val incorporatedAt: Long? = null,     // Düngung: Einarbeitung (Datum/Uhrzeit)
+    val nSource: String? = null,          // Düngung: z. B. „Richtwert 3–6 kg N/m³“
+    // ---- Ernte (gleiches Datenformat wie richterhofOS)
+    val harvestGood: String? = null,      // Erntegut, z. B. Grassilage
+    val cut: Int? = null,                 // Schnitt (Grünland)
+    val harvestAmount: Double? = null,    // Menge auf diesem Feld
+    val harvestUnit: String? = null,      // Fuhren, Ballen, t, dt, kg, m³
+    val volumePerUnit: Double? = null,    // m³ je Fuhre/Ballen
+    val wagon: String? = null,            // Ladewagen
+    val baleDiameter: Double? = null,     // Rundballen-Durchmesser m
+    val tonsPerUnit: Double? = null,      // Gewicht je Einheit in t
+    val moisture: String? = null,         // Feuchte / TS %
+    val endCrop: Boolean = false,         // Kultur nach der Ernte beenden
 )
 
 /** Häufige Kulturen mit EPPO-Code (Vorschlag, frei änderbar). */
@@ -161,8 +173,31 @@ val UNIT_MEASURE = linkedMapOf(
     "kg/ha" to "rate", "l/ha" to "rate", "m³/ha" to "rate", "t/ha" to "rate", "dt/ha" to "rate",
     "Körner/m²" to "rate", "kg" to "weight", "dt" to "weight", "t" to "weight",
     "l" to "volume", "m³" to "volume", "Stk" to "count", "Ballen" to "count", "ha" to "area",
-    "h" to "time",
+    "h" to "time", "Fuhren" to "count", "%" to "water_content",
 )
+
+/** Richtwerte N-Gehalt Wirtschaftsdünger: Name, von, bis, Einheit, Düngerart (gleich wie richterhofOS). */
+data class NRichtwert(val name: String, val from: Double, val to: Double, val unit: String, val kind: String) {
+    val mid get() = (from + to) / 2
+}
+val N_RICHTWERTE = listOf(
+    NRichtwert("Rindermist (Festmist)", 4.0, 7.0, "t", "Mist / Kompost"),
+    NRichtwert("Stallmist mit viel Stroh", 3.0, 5.0, "t", "Mist / Kompost"),
+    NRichtwert("Rindergülle", 3.0, 6.0, "m³", "Gülle / Jauche"),
+    NRichtwert("Rinderjauche", 1.0, 3.0, "m³", "Gülle / Jauche"),
+)
+
+/** Ladewagen mit Volumen bei mittlerer Pressung (m³). */
+val LADEWAGEN = linkedMapOf(
+    "Ladeprofi II" to 35.0,
+    "Europrofi 5010 Combiline" to 50.0,
+    "Europrofi 5510 Combiline" to 55.0,
+)
+
+/** Rundballen: Breite fest 1,23 m, Durchmesser 1,40–1,90 m. */
+const val BALLEN_BREITE = 1.23
+val BALLEN_DURCHMESSER = listOf(1.40, 1.45, 1.50, 1.55, 1.60, 1.65, 1.70, 1.75, 1.80, 1.85, 1.90)
+fun ballenVolumen(d: Double) = Math.PI * (d / 2) * (d / 2) * BALLEN_BREITE
 
 /** Kategorie-Präfixe für geteilte Feldlisten und Kategorie für Positionen (Zufahrt). */
 const val LIST_PREFIX = "Liste: "
@@ -1143,7 +1178,13 @@ class Repository(
                 FieldWork.SEEDING -> d.cropName?.let { append(" ").append(it.trim()) }
                 FieldWork.SPRAYING, FieldWork.FERTILIZING -> d.material?.takeIf { it.isNotBlank() }
                     ?.let { append(": ").append(it.trim()) }
-                FieldWork.HARVEST -> if (d.plants.isNotEmpty()) append(": ").append(d.plants.joinToString(", ") { it.name })
+                FieldWork.HARVEST -> when {
+                    !d.harvestGood.isNullOrBlank() -> {
+                        append(": ").append(d.harvestGood.trim())
+                        d.cut?.let { append(" ").append(it).append(". Schnitt") }
+                    }
+                    d.plants.isNotEmpty() -> append(": ").append(d.plants.joinToString(", ") { it.name })
+                }
             }
             fieldName?.let { append(" – ").append(it) }
         }
@@ -1160,6 +1201,13 @@ class Repository(
                 else enqueueQuantity(it.value, it.unit, amountLabel, title, unitTerm = true, materialId = matId)
             },
             d.water?.let { enqueueQuantity(it.value, it.unit, "Wasser", title, unitTerm = true) },
+            harvestVolume(d)?.takeIf { d.harvestUnit != "m³" }?.let {
+                enqueueQuantity(fmt(it), "m³", "Erntemenge (m³)", title, unitTerm = true)
+            },
+            harvestTons(d)?.takeIf { d.harvestUnit != "t" }?.let {
+                enqueueQuantity(fmt(it), "t", "Erntemenge (t)", title, unitTerm = true)
+            },
+            d.moisture?.takeIf { it.isNotBlank() }?.let { enqueueQuantity(it, "%", "Feuchte / TS", title, unitTerm = true) },
             d.treatedHa?.let { enqueueQuantity(it, "ha", "Behandelte Fläche", title, unitTerm = true) },
         )
 
@@ -1169,6 +1217,7 @@ class Repository(
         ).joinToString("\n").ifBlank { null }
 
         val record = recordData(d, title)
+        if (w == FieldWork.HARVEST && d.endCrop) d.plants.forEach { archivePlant(it) }
 
         enqueueLog(
             LogSpec(
@@ -1194,6 +1243,7 @@ class Repository(
      */
     private fun recordData(d: FieldWorkDraft, title: String): String? {
         val w = d.work
+        if (w == FieldWork.HARVEST) return harvestData(d)
         if (w != FieldWork.SPRAYING && w != FieldWork.FERTILIZING) return null
         fun num(v: String?) = v?.replace(',', '.')?.trim()?.toDoubleOrNull()
         val crops = d.plants.map { it.name }
@@ -1218,11 +1268,79 @@ class Repository(
                     d.fertilizerKind?.let { put("duengerart", it) }
                     num(d.nContent)?.let { put("n_gehalt", it) }
                     d.technique?.let { put("technik", it) }
+                    d.nSource?.let { put("n_quelle", it) }
                     d.incorporatedAt?.let { put("einarbeitung", isoTime(it)) }
                 }
             }
         }
         return o.toString()
+    }
+
+    private fun fmt(v: Double) = String.format(java.util.Locale.ROOT, "%.4f", v).trimEnd('0').trimEnd('.')
+
+    private fun harvestVolume(d: FieldWorkDraft): Double? {
+        val m = d.harvestAmount ?: return null
+        return when (d.harvestUnit) {
+            "m³" -> m
+            "Fuhren", "Ballen" -> d.volumePerUnit?.let { m * it }
+            else -> null
+        }
+    }
+
+    private fun harvestTons(d: FieldWorkDraft): Double? {
+        val m = d.harvestAmount ?: return null
+        return when (d.harvestUnit) {
+            "t" -> m
+            "dt" -> m / 10
+            "kg" -> m / 1000
+            else -> d.tonsPerUnit?.let { m * it }
+        }
+    }
+
+    /** Erntedaten im selben Format wie richterhofOS (Ernte-Übersicht). */
+    private fun harvestData(d: FieldWorkDraft): String {
+        val ha = d.treatedHa?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it > 0 }
+        val m3 = harvestVolume(d)
+        val t = harvestTons(d)
+        return buildJsonObject {
+            putJsonObject("richterhof") {
+                put("version", 1)
+                put("art", "ernte")
+                d.field?.let { put("feld", it.name); put("feld_id", it.id) }
+                ha?.let { put("flaeche_ha", it) }
+                if (d.plants.isNotEmpty()) put("kultur", d.plants.joinToString(", ") { it.name })
+                d.harvestGood?.trim()?.ifBlank { null }?.let { put("erntegut", it) }
+                d.cut?.let { put("schnitt", it.toString()) }
+                d.harvestAmount?.let { put("menge", it) }
+                d.harvestUnit?.let { put("einheit", it) }
+                d.volumePerUnit?.let { put("volumen_je_einheit", it) }
+                d.wagon?.let { put("ladewagen", it) }
+                d.baleDiameter?.let { put("ballen_durchmesser", it) }
+                m3?.let { put("m3_gesamt", it); ha?.let { h -> put("m3_ha", it / h) } }
+                t?.let { put("t_gesamt", it); ha?.let { h -> put("t_ha", it / h) } }
+                d.moisture?.replace(',', '.')?.toDoubleOrNull()?.let { put("feuchte", it) }
+            }
+        }.toString()
+    }
+
+    /** Kultur nach der Ernte beenden (farmOS 4: archived, farmOS 3: status). */
+    private suspend fun archivePlant(p: AssetRef) {
+        dao.setLocationStatus(p.id, "archived")
+        val body = buildJsonObject {
+            putJsonObject("data") {
+                put("type", "asset--plant")
+                put("id", p.id)
+                putJsonObject("attributes") {
+                    if (prefs.assetsUseArchived) put("archived", true) else put("status", "archived")
+                }
+            }
+        }
+        dao.enqueue(
+            PendingOp(
+                method = "PATCH", path = "/api/asset/plant/${p.id}", body = body.toString(),
+                description = "Kultur „${p.name}“ beenden", entityKind = "asset", entityId = p.id,
+            )
+        )
     }
 
     // ---------------------------------------------------------------- Maschinen
