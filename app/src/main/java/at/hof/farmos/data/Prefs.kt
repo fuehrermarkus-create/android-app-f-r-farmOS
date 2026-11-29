@@ -61,6 +61,11 @@ class Prefs(context: Context) {
         get() = sp.getLong("last_sync", 0L)
         set(v) = sp.edit().putLong("last_sync", v).apply()
 
+    /** farmOS-Benutzer (UUID) des angemeldeten Kontos – für „Mir zugeteilt“. */
+    var myUserId: String
+        get() = sp.getString("my_user_id", "") ?: ""
+        set(v) = sp.edit().putString("my_user_id", v).apply()
+
     /** farmOS 4: Assets haben „archived“ statt „status“ (wird automatisch erkannt). */
     var assetsUseArchived: Boolean
         get() = sp.getBoolean("assets_use_archived", false)

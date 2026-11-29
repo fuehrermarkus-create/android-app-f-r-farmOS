@@ -67,6 +67,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun listItems(listId: String) = repo.listItems(listId)
     val recentLogs = share(repo.recentLogs)
     val pendingOps = share(repo.pendingOps)
+    val todos = share(repo.todos)
+    val users = share(repo.users)
+    val myUserId: String get() = repo.myUserId
 
     fun animal(id: String) = repo.animal(id)
     fun location(id: String) = repo.location(id)
@@ -339,6 +342,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         safeLaunch("Alle abhaken") {
             repo.setAllDone(listId)
             SyncWorker.syncSoon(getApplication())
+        }
+    }
+
+    // ---------------------------------------------------------------- To-Do
+
+    fun createTodo(text: String, ownerId: String?, ownerName: String?, due: String?, notes: String?) {
+        safeLaunch("To-Do anlegen") {
+            repo.createTodo(text, ownerId, ownerName, due, notes)
+            afterLocalChange("To-Do „${text.trim()}“ angelegt")
+        }
+    }
+
+    fun setTodoDone(id: String, done: Boolean) {
+        safeLaunch("Abhaken") {
+            repo.setTodoDone(id, done)
+            SyncWorker.syncSoon(getApplication())
+        }
+    }
+
+    fun updateTodo(id: String, text: String, ownerId: String?, ownerName: String?, due: String?, notes: String?) {
+        safeLaunch("To-Do ändern") {
+            repo.updateTodo(id, text, ownerId, ownerName, due, notes)
+            afterLocalChange("To-Do gespeichert")
+        }
+    }
+
+    fun deleteTodo(id: String) {
+        safeLaunch("To-Do löschen") {
+            repo.deleteTodo(id)
+            afterLocalChange("To-Do gelöscht")
         }
     }
 

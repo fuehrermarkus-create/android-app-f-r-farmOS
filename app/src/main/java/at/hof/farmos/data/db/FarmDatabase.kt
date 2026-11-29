@@ -7,6 +7,17 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
+/** 1.13 -> 1.14: To-Do-Liste. */
+val MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `todos` (`id` TEXT NOT NULL, `text` TEXT NOT NULL, `ownerId` TEXT, " +
+                "`ownerName` TEXT, `due` TEXT, `notes` TEXT, `done` INTEGER NOT NULL, `timestamp` INTEGER NOT NULL, " +
+                "`pending` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+        )
+    }
+}
+
 /** 1.7 -> 1.8: Listen und Positionen über farmOS teilen. */
 val MIGRATION_6_7 = object : Migration(6, 7) {
     override fun migrate(db: SupportSQLiteDatabase) {
@@ -79,9 +90,10 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
         FieldListEntity::class,
         FieldListItem::class,
         EquipmentEntity::class,
+        TodoEntity::class,
         PendingOp::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = false,
 )
 abstract class FarmDatabase : RoomDatabase() {
@@ -90,7 +102,7 @@ abstract class FarmDatabase : RoomDatabase() {
     companion object {
         fun create(context: Context): FarmDatabase =
             Room.databaseBuilder(context, FarmDatabase::class.java, "farmos_hof.db")
-                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                 .fallbackToDestructiveMigration()
                 .build()
     }

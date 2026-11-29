@@ -131,3 +131,22 @@ richterhofos.ernte_csv:
     _controller: '\Drupal\richterhofos\Controller\AufzeichnungenController::ernteCsv'
   requirements:
     _user_is_logged_in: 'TRUE'
+richterhofos.todo:
+  path: '/todo'
+  defaults:
+    _controller: '\Drupal\richterhofos\Controller\TodoController::seite'
+    _title: 'To-Do'
+  requirements:
+    _user_is_logged_in: 'TRUE'
+richterhofos.todo_umschalten:
+  path: '/todo/{log}/umschalten'
+  defaults:
+    _controller: '\Drupal\richterhofos\Controller\TodoController::umschalten'
+  requirements:
+    _entity_access: 'log.update'
+    _csrf_token: 'TRUE'
+    log: '\d+'
+  options:
+    parameters:
+      log:
+        type: entity:log

@@ -161,3 +161,24 @@ data class EquipmentEntity(
     val imageUrls: String = "",
     val pending: Boolean = false,
 )
+
+/**
+ * To-Do zum Abhaken. In farmOS ein Eintrag „Arbeit“ mit Kategorie „To-Do“
+ * (offen = pending, erledigt = done, verantwortlich = owner).
+ */
+@Entity(tableName = "todos")
+data class TodoEntity(
+    @PrimaryKey val id: String,
+    val text: String,
+    /** farmOS-Benutzer (UUID) oder null */
+    val ownerId: String?,
+    /** Name der verantwortlichen Person zum Anzeigen */
+    val ownerName: String?,
+    /** Fällig bis (ISO-Datum yyyy-MM-dd) oder null */
+    val due: String?,
+    val notes: String?,
+    val done: Boolean,
+    /** Zeitpunkt des Eintrags in Sekunden (erledigt: wann abgehakt) */
+    val timestamp: Long,
+    val pending: Boolean = false,
+)

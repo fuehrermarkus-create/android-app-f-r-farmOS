@@ -33,3 +33,10 @@ richterhofos.feldarbeit:
   parent: farm.base
   menu_name: admin
   weight: -90
+richterhofos.todo:
+  title: 'To-Do'
+  description: 'Aufgaben zum Abhaken, optional mit Zuständigkeit und Termin'
+  route_name: richterhofos.todo
+  parent: farm.base
+  menu_name: admin
+  weight: -95

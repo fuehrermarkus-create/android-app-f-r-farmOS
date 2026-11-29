@@ -76,18 +76,38 @@ fun ListsScreen(vm: MainViewModel, onOpen: (String) -> Unit, onNew: () -> Unit, 
     val locations by vm.locations.collectAsState()
     val area = locations.associate { it.id to (it.areaHa ?: 0.0) }
 
+    var tab by rememberSaveable { mutableStateOf(0) }
+    var todoDialog by remember { mutableStateOf<Pair<Boolean, at.hof.farmos.data.db.TodoEntity?>?>(null) }
+    val users by vm.users.collectAsState()
+    val todos by vm.todos.collectAsState()
+    val openTodos = todos.count { !it.done }
+
     ScreenScaffold(
-        title = "Feldlisten",
+        title = "Listen",
         actions = {
-            IconButton(onClick = onFromLogs) { Icon(Icons.Default.History, "Liste aus Einträgen") }
+            if (tab == 1) IconButton(onClick = onFromLogs) { Icon(Icons.Default.History, "Liste aus Einträgen") }
         },
         fab = {
-            ExtendedFloatingActionButton(onClick = onNew, icon = { Icon(Icons.Default.Add, null) },
-                text = { Text("Neue Liste") })
+            if (tab == 0) {
+                ExtendedFloatingActionButton(onClick = { todoDialog = true to null }, icon = { Icon(Icons.Default.Add, null) },
+                    text = { Text("Neues To-Do") })
+            } else {
+                ExtendedFloatingActionButton(onClick = onNew, icon = { Icon(Icons.Default.Add, null) },
+                    text = { Text("Neue Liste") })
+            }
         },
     ) { pad ->
-        if (lists.isEmpty()) {
-            Column(Modifier.padding(pad).fillMaxSize()) {
+      Column(Modifier.padding(pad).fillMaxSize()) {
+        androidx.compose.material3.TabRow(selectedTabIndex = tab) {
+            androidx.compose.material3.Tab(selected = tab == 0, onClick = { tab = 0 },
+                text = { Text(if (openTodos > 0) "To-Do ($openTodos)" else "To-Do") })
+            androidx.compose.material3.Tab(selected = tab == 1, onClick = { tab = 1 },
+                text = { Text("Feldlisten (${lists.size})") })
+        }
+        if (tab == 0) {
+            TodoList(vm, onEdit = { todoDialog = false to it })
+        } else if (lists.isEmpty()) {
+            Column(Modifier.fillMaxSize()) {
                 EmptyHint(
                     "Noch keine Listen.\nZ. B. „Silo 1. Schnitt“ oder „Gülle KW 47“ anlegen, Felder auswählen, " +
                         "abhaken und per WhatsApp verschicken.\n\nOben rechts: Liste aus bereits erfassten Einträgen.",
@@ -95,7 +115,7 @@ fun ListsScreen(vm: MainViewModel, onOpen: (String) -> Unit, onNew: () -> Unit, 
                 )
             }
         } else {
-            LazyColumn(Modifier.padding(pad).fillMaxSize()) {
+            LazyColumn(Modifier.fillMaxSize()) {
                 items(lists, key = { it.id }) { l ->
                     val its = items.filter { it.listId == l.id }
                     val done = its.count { it.done }
@@ -126,6 +146,20 @@ fun ListsScreen(vm: MainViewModel, onOpen: (String) -> Unit, onNew: () -> Unit, 
                 }
             }
         }
+      }
+    }
+
+    todoDialog?.let { (neu, t) ->
+        TodoDialog(
+            initial = t,
+            users = users,
+            onSave = { text, ownerId, ownerName, due, notes ->
+                if (neu || t == null) vm.createTodo(text, ownerId, ownerName, due, notes)
+                else vm.updateTodo(t.id, text, ownerId, ownerName, due, notes)
+            },
+            onDelete = t?.let { { vm.deleteTodo(it.id) } },
+            onDismiss = { todoDialog = null },
+        )
     }
 }
 

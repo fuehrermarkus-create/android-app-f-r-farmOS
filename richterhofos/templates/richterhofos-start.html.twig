@@ -42,6 +42,28 @@
     </nav>
   {% endif %}
 
+  {% if links.todo %}
+    <section class="rh-karte rh-karte--todo">
+      <div class="rh-karte__kopf">
+        <h3>To-Do{% if todos.anzahl %} <span class="rh-todos__zahl">{{ todos.anzahl }}</span>{% endif %}</h3>
+        <a href="{{ links.todo }}">{{ todos.anzahl ? 'Alle anzeigen und abhaken' : '+ To-Do anlegen' }}</a>
+      </div>
+      {% if todos.zeilen %}
+        <ul class="rh-liste rh-todokurz">
+          {% for t in todos.zeilen %}
+            <li class="{{ t.ueberfaellig ? 'is-ueberfaellig' }}">
+              <a href="{{ links.todo }}">☐ {{ t.text }}</a>
+              <small>{% if t.wer %}👤 {{ t.wer }}{% endif %}{% if t.faellig %} · 📅 {{ t.faellig }}{% endif %}</small>
+            </li>
+          {% endfor %}
+        </ul>
+        {% if todos.anzahl > todos.zeilen|length %}<p class="rh-leer">… und {{ todos.anzahl - todos.zeilen|length }} weitere</p>{% endif %}
+      {% else %}
+        <p class="rh-leer">Nichts offen ✓</p>
+      {% endif %}
+    </section>
+  {% endif %}
+
   <div class="rh-raster">
 
     <section class="rh-karte rh-karte--arbeiten">

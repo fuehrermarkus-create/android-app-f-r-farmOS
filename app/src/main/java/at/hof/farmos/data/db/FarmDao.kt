@@ -318,4 +318,28 @@ abstract class FarmDao {
     open suspend fun wipeAll() {
         wipeAnimals(); wipeLogs(); wipeTypes(); clearLocations(); clearOps(); wipeTerms(); wipeEquipment()
     }
+
+    // ---------------------------------------------------------------- To-Do
+
+    @Query("SELECT * FROM todos ORDER BY done, CASE WHEN due IS NULL THEN 1 ELSE 0 END, due, timestamp DESC")
+    abstract fun todos(): Flow<List<TodoEntity>>
+
+    @Query("SELECT * FROM todos WHERE id = :id")
+    abstract suspend fun todoNow(id: String): TodoEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun upsertTodos(items: List<TodoEntity>)
+
+    @Query("DELETE FROM todos")
+    abstract suspend fun deleteAllTodos()
+
+    @Query("DELETE FROM todos WHERE id = :id")
+    abstract suspend fun deleteTodo(id: String)
+
+    /** Stand aus farmOS übernehmen (nur aufrufen, wenn nichts mehr zum Hochladen wartet). */
+    @Transaction
+    open suspend fun replaceTodos(items: List<TodoEntity>) {
+        deleteAllTodos()
+        upsertTodos(items)
+    }
 }

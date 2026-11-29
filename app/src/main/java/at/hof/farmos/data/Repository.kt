@@ -10,6 +10,7 @@ import at.hof.farmos.data.db.FieldListItem
 import at.hof.farmos.data.db.LocationEntity
 import at.hof.farmos.data.db.LogEntity
 import at.hof.farmos.data.db.PendingOp
+import at.hof.farmos.data.db.TodoEntity
 import at.hof.farmos.data.db.urlList
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -204,6 +205,9 @@ const val LIST_PREFIX = "Liste: "
 const val ARCHIVE_PREFIX = "Archiv: "
 const val POSITION_CATEGORY = "Position"
 
+/** Kategorie der To-Dos (Einträge „Arbeit“, offen/erledigt). */
+const val TODO_CATEGORY = "To-Do"
+
 /** farmOS-Markierung für Blühflächen (muss in farmOS angelegt sein, siehe README). */
 const val BLUEH_FLAG = "bluehflaeche"
 
@@ -231,6 +235,9 @@ class Repository(
     fun listItems(listId: String) = dao.listItems(listId)
     val recentLogs = dao.recentLogs()
     val pendingOps = dao.pendingOps()
+    val todos = dao.todos()
+    val users = dao.terms("user")
+    val myUserId: String get() = prefs.myUserId
     fun animal(id: String) = dao.animal(id)
     fun location(id: String) = dao.location(id)
     fun logsFor(id: String) = dao.logsFor(id)
@@ -588,6 +595,19 @@ class Repository(
         }
         dao.replaceLogs(logs)
 
+        // Personen und To-Dos
+        try {
+            pullUsers()
+        } catch (e: Exception) {
+            if (FarmApi.isNetworkError(e)) throw e
+        }
+        try {
+            pullTodos()
+        } catch (e: Exception) {
+            if (FarmApi.isNetworkError(e)) throw e
+            hiddenWarnings += "To-Do (${e.message})"
+        }
+
         // Geteilte Feldlisten
         try {
             pullLists()
@@ -668,6 +688,160 @@ class Repository(
             )
         }
         dao.replaceRemoteLists(lists, items.values.toList())
+    }
+
+    // ================================================================ To-Do
+
+    /** Benutzer für „Wer?“ (als Begriffe mit vocab = "user"), dazu das eigene Konto. */
+    private suspend fun pullUsers() {
+        val root = api.send("GET", "/api", null)
+        val meId = root?.obj("meta")?.obj("links")?.obj("me")?.obj("meta")?.str("id")
+        if (meId != null) prefs.myUserId = meId
+        val list = runCatching {
+            fetch("Benutzer", "/api/user/user?page[limit]=50", 2).data.mapNotNull { o ->
+                val a = o.attributes
+                val name = a.str("display_name") ?: a.str("name") ?: return@mapNotNull null
+                val active = a.str("status")?.let { it == "true" || it == "1" } ?: true
+                if (!active || name.isBlank() || name.equals("Anonymous", true)) null
+                else TermEntity(o.str("id")!!, "user", name)
+            }
+        }.getOrElse { if (FarmApi.isNetworkError(it)) throw it else emptyList() }.toMutableList()
+        if (meId != null && list.none { it.id == meId }) {
+            runCatching {
+                val u = api.send("GET", "/api/user/user/$meId", null)?.obj("data")?.attributes
+                val name = u?.str("display_name") ?: u?.str("name") ?: prefs.username
+                list += TermEntity(meId, "user", name)
+            }
+        }
+        if (list.isNotEmpty()) dao.replaceTerms("user", list)
+    }
+
+    private suspend fun pullTodos() {
+        if (dao.openOpCount() > 0) return // noch nicht alles übertragen -> lokalen Stand behalten
+        val names = dao.termsNow("user").associate { it.id to it.name }
+        val page = api.getAll(
+            "/api/log/activity?filter[t][condition][path]=category.name" +
+                "&filter[t][condition][value]=" + java.net.URLEncoder.encode(TODO_CATEGORY, "UTF-8") +
+                "&sort=-timestamp&page[limit]=50", 6,
+        )
+        var doneCount = 0
+        val list = page.data.mapNotNull { o ->
+            val a = o.attributes
+            val done = a.str("status") != "pending"
+            if (done && ++doneCount > 40) return@mapNotNull null
+            val info = runCatching {
+                kotlinx.serialization.json.Json.parseToJsonElement(a.str("data").orEmpty()) as? JsonObject
+            }.getOrNull()?.obj("richterhof")?.obj("todo")
+            val owner = o.relationIds("owner").firstOrNull()
+            TodoEntity(
+                id = o.str("id") ?: return@mapNotNull null,
+                text = a.str("name") ?: "",
+                ownerId = owner,
+                ownerName = o.relationIds("owner").mapNotNull { names[it] }.joinToString(", ").ifBlank { null }
+                    ?: info?.str("wer"),
+                due = info?.str("faellig")?.takeIf { Regex("\\d{4}-\\d{2}-\\d{2}").matches(it) },
+                notes = a.textField("notes"),
+                done = done,
+                timestamp = parseTime(a.str("timestamp")) ?: 0L,
+            )
+        }
+        dao.replaceTodos(list)
+    }
+
+    private fun todoData(ownerName: String?, due: String?) = buildJsonObject {
+        putJsonObject("richterhof") {
+            putJsonObject("todo") {
+                if (ownerName.isNullOrBlank()) put("wer", null as String?) else put("wer", ownerName)
+                if (due.isNullOrBlank()) put("faellig", null as String?) else put("faellig", due)
+            }
+        }
+    }.toString()
+
+    private fun dueTime(due: String?): Long? = due?.let {
+        runCatching { LocalDate.parse(it).atTime(12, 0).atZone(ZoneId.systemDefault()).toEpochSecond() }.getOrNull()
+    }
+
+    suspend fun createTodo(text: String, ownerId: String?, ownerName: String?, due: String?, notes: String?) {
+        val now = System.currentTimeMillis() / 1000
+        val catId = ensureTerm("log_category", TODO_CATEGORY)
+        val ts = dueTime(due) ?: now
+        val id = enqueueLog(
+            LogSpec(
+                apiType = "activity", typeLabel = "To-Do", name = text.trim(), timestamp = ts,
+                notes = notes?.trim()?.ifBlank { null },
+                categoryIds = listOf(catId), categoryNames = listOf(TODO_CATEGORY),
+                status = "pending",
+                data = todoData(ownerName, due),
+                extraRefs = if (ownerId != null) mapOf("owner" to listOf("user--user" to ownerId)) else emptyMap(),
+            )
+        )
+        dao.upsertTodos(listOf(TodoEntity(id, text.trim(), ownerId, ownerName, due, notes?.trim()?.ifBlank { null },
+            done = false, timestamp = ts, pending = true)))
+    }
+
+    suspend fun setTodoDone(id: String, done: Boolean) {
+        val t = dao.todoNow(id) ?: return
+        val now = System.currentTimeMillis() / 1000
+        val ts = if (done) now else dueTime(t.due) ?: t.timestamp
+        val status = if (done) "done" else "pending"
+        val body = buildJsonObject {
+            putJsonObject("data") {
+                put("type", "log--activity")
+                put("id", id)
+                putJsonObject("attributes") {
+                    put("status", status)
+                    put("timestamp", isoTime(ts))
+                }
+            }
+        }
+        dao.upsertTodos(listOf(t.copy(done = done, timestamp = ts, pending = true)))
+        dao.setLogStatus(id, status)
+        dao.enqueue(
+            PendingOp(
+                method = "PATCH", path = "/api/log/activity/$id", body = body.toString(),
+                description = (if (done) "Erledigt: " else "Wieder offen: ") + t.text,
+                entityKind = "status", entityId = id,
+            )
+        )
+    }
+
+    suspend fun updateTodo(id: String, text: String, ownerId: String?, ownerName: String?, due: String?, notes: String?) {
+        val t = dao.todoNow(id) ?: return
+        val ts = if (t.done) t.timestamp else dueTime(due) ?: t.timestamp
+        val body = buildJsonObject {
+            putJsonObject("data") {
+                put("type", "log--activity")
+                put("id", id)
+                putJsonObject("attributes") {
+                    put("name", text.trim())
+                    put("timestamp", isoTime(ts))
+                    put("data", todoData(ownerName, due))
+                    if (notes.isNullOrBlank()) put("notes", null as String?)
+                    else putJsonObject("notes") { put("value", notes.trim()); put("format", "default") }
+                }
+                putJsonObject("relationships") {
+                    putJsonObject("owner") {
+                        putJsonArray("data") {
+                            if (ownerId != null) add(buildJsonObject { put("type", "user--user"); put("id", ownerId) })
+                        }
+                    }
+                }
+            }
+        }
+        dao.upsertTodos(listOf(t.copy(text = text.trim(), ownerId = ownerId, ownerName = ownerName, due = due,
+            notes = notes?.trim()?.ifBlank { null }, timestamp = ts, pending = true)))
+        dao.enqueue(
+            PendingOp(
+                method = "PATCH", path = "/api/log/activity/$id", body = body.toString(),
+                description = "To-Do ändern: ${text.trim()}", entityKind = "log", entityId = id,
+            )
+        )
+    }
+
+    suspend fun deleteTodo(id: String) {
+        val t = dao.todoNow(id) ?: return
+        enqueueDeleteLog(id, "activity", "To-Do „${t.text}“")
+        dao.deleteTodo(id)
     }
 
     // ================================================================ Verbindung testen

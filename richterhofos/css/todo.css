@@ -1,0 +1,50 @@
+/* richterhofOS – To-Do-Liste */
+.rh-todo-karte { margin: 0 0 1.25rem; padding: 1rem 1.25rem .25rem; border: 1px solid #dfe6e1; border-radius: 14px; background: #f7faf8; }
+.rh-todo-neu { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .25rem 1rem; }
+.rh-todo-neu .form-item { margin: 0 0 .75rem; }
+.rh-todo-neu .form-item-text { flex: 1 1 22rem; }
+.rh-todo-neu .form-item-text input { width: 100%; font-size: 1.05rem; }
+.rh-todo-neu .form-actions { margin: 0 0 .75rem; }
+
+.rh-todos h2 { font-size: 1.2rem; margin: 0 0 .5rem; display: flex; align-items: center; gap: .5rem; }
+.rh-todos__zahl { display: inline-block; min-width: 1.6rem; padding: .05rem .5rem; border-radius: 999px; background: #2f6b3a; color: #fff; font-size: .85rem; text-align: center; }
+.rh-todoliste { list-style: none; margin: 0 0 1.5rem; padding: 0; border: 1px solid #dfe6e1; border-radius: 14px; overflow: hidden; background: #fff; }
+.rh-todo { display: flex; align-items: center; gap: .9rem; padding: .75rem 1rem; border-top: 1px solid #edf1ee; }
+.rh-todo:first-child { border-top: 0; }
+.rh-todo:hover { background: #fafcfb; }
+.rh-todo.is-ueberfaellig { background: #fff6f4; }
+
+/* Runder Haken zum Anklicken */
+.rh-haken { flex: none; width: 1.9rem; height: 1.9rem; border-radius: 50%; border: 2px solid #9aa79e; background: #fff; display: inline-flex; align-items: center; justify-content: center; text-decoration: none !important; transition: border-color .12s, background .12s; }
+.rh-haken:hover { border-color: #2f6b3a; background: #e7f1e8; }
+.rh-haken:hover::after { content: "✓"; color: #2f6b3a; font-weight: 700; }
+.rh-haken.is-an { background: #2f6b3a; border-color: #2f6b3a; }
+.rh-haken.is-an::after { content: "✓"; color: #fff; font-weight: 700; }
+.rh-haken.is-an:hover { background: #fff; }
+.rh-haken.is-an:hover::after { content: "↺"; color: #2f6b3a; }
+
+.rh-todo__inhalt { flex: 1; display: flex; flex-direction: column; gap: .15rem; min-width: 0; }
+.rh-todo__text { font-size: 1.05rem; font-weight: 600; color: #1f2a22; }
+.rh-todo__info { display: flex; flex-wrap: wrap; gap: .35rem .9rem; font-size: .85rem; color: #66736a; }
+.rh-todo__wer { color: #2f6b3a; font-weight: 600; }
+.rh-todo.is-ueberfaellig .rh-todo__faellig { color: #b3261e; font-weight: 600; }
+.rh-todo__notiz { font-style: italic; }
+.rh-todo__bearbeiten { flex: none; color: #8a948d !important; text-decoration: none !important; font-size: 1.1rem; padding: .25rem .5rem; border-radius: 8px; }
+.rh-todo__bearbeiten:hover { background: #eef1ef; color: #1f2a22 !important; }
+
+.rh-todos--erledigt summary { cursor: pointer; font-weight: 600; color: #66736a; margin: 0 0 .5rem; }
+.rh-todo.is-erledigt .rh-todo__text { text-decoration: line-through; color: #8a948d; font-weight: 500; }
+
+.gin--dark-mode .rh-todo-karte { background: #1d2420; border-color: #34403a; }
+.gin--dark-mode .rh-todoliste { background: #161b18; border-color: #34403a; }
+.gin--dark-mode .rh-todo { border-color: #26302a; }
+.gin--dark-mode .rh-todo:hover { background: #1d2420; }
+.gin--dark-mode .rh-todo.is-ueberfaellig { background: #2a1d1b; }
+.gin--dark-mode .rh-todo__text { color: #e4ece6; }
+.gin--dark-mode .rh-haken { background: transparent; }
+
+@media print {
+  .rh-todo-karte, .rh-chips, .rh-todo__bearbeiten { display: none !important; }
+  .rh-todos--erledigt { display: none; }
+  .rh-haken { border-color: #000; }
+}

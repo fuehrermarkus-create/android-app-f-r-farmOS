@@ -14,8 +14,8 @@ android {
         applicationId = "at.hof.farmos"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "1.13"
+        versionCode = 17
+        versionName = "1.14"
     }
 
     // Fester Schlüssel, damit Updates über die alte Version installiert werden

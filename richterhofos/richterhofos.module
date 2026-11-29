@@ -150,6 +150,7 @@ function richterhofos_theme(): array {
         'aktionen' => [],
         'arbeiten' => [],
         'listen' => [],
+        'todos' => [],
         'fotos' => [],
         'links' => [],
       ],

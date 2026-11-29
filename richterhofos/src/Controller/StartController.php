@@ -10,6 +10,7 @@ use Drupal\Core\Entity\Query\QueryInterface;
 use Drupal\Core\Url;
 use Drupal\image\Entity\ImageStyle;
 use Drupal\richterhofos\Hof;
+use Drupal\richterhofos\Todo;
 
 /**
  * Hof-Übersicht (/hof): Zahlen, letzte Arbeiten, offene Listen und Fotos.
@@ -30,11 +31,13 @@ class StartController extends ControllerBase {
       '#aktionen' => $this->aktionen(),
       '#arbeiten' => $etm->hasDefinition('log') ? $this->arbeiten() : [],
       '#listen' => $etm->hasDefinition('taxonomy_term') ? $this->listen() : [],
+      '#todos' => $etm->hasDefinition('log') ? $this->todos() : [],
       '#fotos' => $this->fotos(),
       '#links' => [
         'fotos' => $this->url('/fotos'),
         'eintraege' => $this->url('/logs'),
         'listen' => $this->url('/listen'),
+        'todo' => $this->url('/todo'),
         'kulturen' => $this->url('/kulturen'),
         'psm' => $this->url('/aufzeichnungen/pflanzenschutz'),
         'duengung' => $this->url('/aufzeichnungen/duengung'),
@@ -108,6 +111,7 @@ class StartController extends ControllerBase {
     $aktionen = [];
     $ziele = [
       ['Feldarbeit', '/feldarbeit', 'log', 'input'],
+      ['To-Do', '/todo', 'log', 'activity'],
       ['Neue Liste', '/listen/neu', 'log', 'activity'],
       ['Neue Arbeit', '/log/add/activity', 'log', 'activity'],
       ['Neue Beobachtung', '/log/add/observation', 'log', 'observation'],
@@ -125,6 +129,28 @@ class StartController extends ControllerBase {
       }
     }
     return $aktionen;
+  }
+
+  /**
+   * Offene To-Dos (höchstens sechs) für die Karte auf der Startseite.
+   */
+  protected function todos(): array {
+    try {
+      $offen = Todo::liste(0)['offen'];
+    }
+    catch (\Throwable $e) {
+      return [];
+    }
+    $zeilen = [];
+    foreach (array_slice($offen, 0, 6) as $t) {
+      $zeilen[] = [
+        'text' => $t['text'],
+        'wer' => $t['wer'],
+        'faellig' => $t['faellig'] ? date('d.m.', strtotime($t['faellig'])) : '',
+        'ueberfaellig' => $t['ueberfaellig'],
+      ];
+    }
+    return ['zeilen' => $zeilen, 'anzahl' => count($offen)];
   }
 
   /**
