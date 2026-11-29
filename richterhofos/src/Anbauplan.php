@@ -1,0 +1,227 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\richterhofos;
+
+use Drupal\Component\Utility\Html;
+use Drupal\Core\Cache\Cache;
+
+/**
+ * Anbauplan: was im kommenden Jahr auf welchem Feld stehen soll.
+ *
+ * Gespeichert in der Datenbank (Key-Value-Sammlung „richterhofos_anbauplan“,
+ * Schlüssel = Jahr). Wert: [Feld-ID => ['kultur' => …, 'notiz' => …]].
+ * Damit ist der Plan in jeder Datenbanksicherung enthalten.
+ */
+class Anbauplan {
+
+  const SAMMLUNG = 'richterhofos_anbauplan';
+  const CACHE_TAG = 'richterhofos_anbauplan';
+
+  /**
+   * Wortteile mehrjähriger Kulturen – werden vom Vorjahr übernommen.
+   */
+  const MEHRJAEHRIG = [
+    'dauergrün', 'grünland', 'wiese', 'weide', 'egart', 'mähwiese', 'hutweide',
+    'klee', 'luzerne', 'ackerfutter', 'feldfutter', 'blühfläche', 'biodiversität',
+  ];
+
+  /**
+   * Vorschläge im Eingabefeld (dazu kommen alle Pflanzenarten aus farmOS).
+   */
+  const VORSCHLAEGE = [
+    'Dauergrünland', 'Kleegras', 'Luzerne', 'Rotklee', 'Wechselwiese',
+    'Silomais', 'Körnermais', 'Winterweizen', 'Wintergerste', 'Sommergerste',
+    'Triticale', 'Winterroggen', 'Hafer', 'Dinkel', 'Winterraps', 'Sojabohne',
+    'Ackerbohne', 'Erbse', 'Sonnenblume', 'Zuckerrübe', 'Kartoffel',
+    'Zwischenfrucht', 'Blühfläche', 'Brache',
+  ];
+
+  /**
+   * Das Jahr, das standardmäßig geplant wird (nächstes Jahr).
+   */
+  public static function planjahr(): int {
+    return (int) date('Y') + 1;
+  }
+
+  /**
+   * Jahre, die geplant werden können.
+   */
+  public static function planjahre(): array {
+    $jetzt = (int) date('Y');
+    return [$jetzt, $jetzt + 1, $jetzt + 2];
+  }
+
+  public static function laden(int $jahr): array {
+    $plan = \Drupal::keyValue(self::SAMMLUNG)->get((string) $jahr, []);
+    return is_array($plan) ? $plan : [];
+  }
+
+  public static function speichern(int $jahr, array $plan): void {
+    \Drupal::keyValue(self::SAMMLUNG)->set((string) $jahr, $plan);
+    Cache::invalidateTags([self::CACHE_TAG]);
+  }
+
+  public static function gibtEs(int $jahr): bool {
+    return \Drupal::keyValue(self::SAMMLUNG)->has((string) $jahr);
+  }
+
+  /**
+   * Ist das eine mehrjährige Kultur (Grünland, Klee, Luzerne …)?
+   */
+  public static function istMehrjaehrig(?string $kultur): bool {
+    $k = mb_strtolower(trim((string) $kultur));
+    if ($k === '') {
+      return FALSE;
+    }
+    foreach (self::MEHRJAEHRIG as $teil) {
+      if (str_contains($k, $teil)) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * Was im Jahr $jahr auf jedem Feld steht bzw. stand: [Feld-ID => Kultur].
+   *
+   * Laufendes Jahr: aktive Kulturen aus farmOS; fehlt dort etwas, hilft ein
+   * gespeicherter Plan für dieses Jahr, danach die Markierung Blühfläche.
+   * Künftige Jahre: nur der Plan.
+   */
+  public static function stand(int $jahr): array {
+    $plan = array_map(fn($z) => (string) ($z['kultur'] ?? ''), self::laden($jahr));
+    $plan = array_filter($plan, fn($k) => $k !== '');
+    if ($jahr > (int) date('Y')) {
+      return $plan;
+    }
+    $stand = [];
+    foreach (Hof::kulturenJeFeld() as $id => $kulturen) {
+      $arten = array_values(array_unique(array_column($kulturen, 'art')));
+      if ($arten) {
+        $stand[$id] = implode(', ', $arten);
+      }
+    }
+    $stand += $plan;
+    foreach (Hof::bluehflaechen() as $id) {
+      $stand[$id] ??= 'Blühfläche';
+    }
+    return $stand;
+  }
+
+  /**
+   * Vorschlag für das Planjahr: mehrjährige Kulturen aus dem Vorjahr.
+   */
+  public static function uebernahme(int $jahr): array {
+    return array_filter(self::stand($jahr - 1), [self::class, 'istMehrjaehrig']);
+  }
+
+  /**
+   * Alle bekannten Kulturnamen für die Auswahlliste.
+   */
+  public static function vorschlaege(): array {
+    $namen = self::VORSCHLAEGE;
+    try {
+      $ids = \Drupal::entityQuery('taxonomy_term')->accessCheck(FALSE)->condition('vid', 'plant_type')->execute();
+      foreach (\Drupal::entityTypeManager()->getStorage('taxonomy_term')->loadMultiple($ids) as $t) {
+        $namen[] = (string) $t->label();
+      }
+    }
+    catch (\Throwable $e) {
+    }
+    $namen = array_values(array_unique(array_filter(array_map('trim', $namen))));
+    sort($namen, SORT_NATURAL | SORT_FLAG_CASE);
+    return $namen;
+  }
+
+  public static function datalist(string $id = 'rh-kulturen'): string {
+    $optionen = array_map(fn($n) => '<option value="' . Html::escape($n) . '">', self::vorschlaege());
+    return '<datalist id="' . $id . '">' . implode('', $optionen) . '</datalist>';
+  }
+
+  /**
+   * Zusammenfassung „Flächen je Kultur“ als Tabelle.
+   *
+   * @param array $zuordnung
+   *   [Feld-ID => Kultur].
+   * @param array $felder
+   *   Alle aktiven Felder [ID => Asset].
+   */
+  public static function zusammenfassung(array $zuordnung, array $felder, string $titel): array {
+    $je = [];
+    $offen = ['n' => 0, 'ha' => 0.0];
+    $gesamt_ha = 0.0;
+    $ohne_groesse = 0;
+    foreach ($felder as $id => $feld) {
+      $ha = Aufzeichnung::feldgroesse($feld);
+      if ($ha === NULL) {
+        $ohne_groesse++;
+      }
+      $gesamt_ha += (float) $ha;
+      $kultur = trim((string) ($zuordnung[$id] ?? ''));
+      if ($kultur === '') {
+        $offen['n']++;
+        $offen['ha'] += (float) $ha;
+        continue;
+      }
+      $je[$kultur]['n'] = ($je[$kultur]['n'] ?? 0) + 1;
+      $je[$kultur]['ha'] = ($je[$kultur]['ha'] ?? 0.0) + (float) $ha;
+    }
+    uksort($je, fn($a, $b) => ($je[$b]['ha'] <=> $je[$a]['ha']) ?: strnatcasecmp($a, $b));
+
+    $zeilen = [];
+    $mehr = ['n' => 0, 'ha' => 0.0];
+    foreach ($je as $kultur => $w) {
+      $m = self::istMehrjaehrig($kultur);
+      if ($m) {
+        $mehr['n'] += $w['n'];
+        $mehr['ha'] += $w['ha'];
+      }
+      $zeilen[] = [
+        ['data' => ['#markup' => '<span class="rh-marke">' . Html::escape($kultur) . '</span>' . ($m ? ' <small class="rh-mehrj">mehrjährig</small>' : '')]],
+        ['data' => $w['n'], 'class' => ['rh-zahl-r']],
+        ['data' => Aufzeichnung::z($w['ha']), 'class' => ['rh-zahl-r']],
+        ['data' => $gesamt_ha > 0 ? Aufzeichnung::z($w['ha'] * 100 / $gesamt_ha, 1) . ' %' : '', 'class' => ['rh-zahl-r']],
+      ];
+    }
+    if ($offen['n']) {
+      $zeilen[] = [
+        ['data' => ['#markup' => '<span class="rh-leer">noch nicht geplant</span>']],
+        ['data' => $offen['n'], 'class' => ['rh-zahl-r']],
+        ['data' => Aufzeichnung::z($offen['ha']), 'class' => ['rh-zahl-r']],
+        ['data' => $gesamt_ha > 0 ? Aufzeichnung::z($offen['ha'] * 100 / $gesamt_ha, 1) . ' %' : '', 'class' => ['rh-zahl-r']],
+      ];
+    }
+    $fuss = [[
+      ['data' => 'Gesamt (' . count($je) . ' Kulturen)', 'header' => TRUE],
+      ['data' => count($felder), 'header' => TRUE, 'class' => ['rh-zahl-r']],
+      ['data' => Aufzeichnung::z($gesamt_ha), 'header' => TRUE, 'class' => ['rh-zahl-r']],
+      ['data' => $gesamt_ha > 0 ? '100 %' : '', 'header' => TRUE, 'class' => ['rh-zahl-r']],
+    ]];
+    if ($mehr['n'] && $mehr['n'] < count($felder) - $offen['n']) {
+      $fuss[] = [
+        ['data' => 'davon mehrjährig', 'class' => ['rh-davon']],
+        ['data' => $mehr['n'], 'class' => ['rh-zahl-r', 'rh-davon']],
+        ['data' => Aufzeichnung::z($mehr['ha']), 'class' => ['rh-zahl-r', 'rh-davon']],
+        ['data' => $gesamt_ha > 0 ? Aufzeichnung::z($mehr['ha'] * 100 / $gesamt_ha, 1) . ' %' : '', 'class' => ['rh-zahl-r', 'rh-davon']],
+      ];
+    }
+
+    return [
+      '#type' => 'container',
+      '#attributes' => ['class' => ['rh-zusammenfassung']],
+      'titel' => ['#markup' => '<h2>' . Html::escape($titel) . '</h2>'],
+      'tabelle' => [
+        '#type' => 'table',
+        '#header' => ['Kultur', 'Flächen', 'Hektar', 'Anteil'],
+        '#rows' => $zeilen,
+        '#footer' => $fuss,
+        '#empty' => 'Noch keine Felder.',
+        '#attributes' => ['class' => ['rh-tabelle', 'rh-summen']],
+      ],
+      'hinweis' => $ohne_groesse ? ['#markup' => '<p class="rh-hinweis">' . $ohne_groesse . ' Feld(er) ohne Flächenangabe – Hektar sind dort mit 0 gezählt.</p>'] : [],
+    ];
+  }
+
+}

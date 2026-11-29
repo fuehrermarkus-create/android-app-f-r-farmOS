@@ -8,6 +8,9 @@ use Drupal\Component\Utility\Html;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Link;
 use Drupal\Core\Url;
+use Drupal\richterhofos\Anbauplan;
+use Drupal\richterhofos\Aufzeichnung;
+use Drupal\richterhofos\Form\AnbauplanForm;
 use Drupal\richterhofos\Hof;
 use Drupal\taxonomy\TermInterface;
 
@@ -81,6 +84,10 @@ class ListenController extends ControllerBase {
   public function kulturen(): array {
     $request = \Drupal::request();
     $filter = (string) $request->query->get('kultur', '');
+    $jahr = (int) $request->query->get('jahr', 0);
+    if (in_array($jahr, Anbauplan::planjahre(), TRUE)) {
+      return $this->plan($jahr, $filter);
+    }
     $kulturen = Hof::kulturenJeFeld();
     $felder = Hof::felder();
 
@@ -159,10 +166,17 @@ class ListenController extends ControllerBase {
       }
     }
 
+    $planjahr = Anbauplan::planjahr();
     return [
-      '#attached' => ['library' => ['richterhofos/listen']],
-      '#cache' => ['tags' => ['asset_list', 'log_list', 'config:flag_list'], 'contexts' => ['url.query_args:kultur', 'user']],
-      'hinweis' => ['#markup' => '<p class="rh-hinweis">Kulturen entstehen in der App bei „Aussaat“. Geerntete oder beendete Kulturen in farmOS archivieren, dann verschwinden sie hier.</p>'],
+      '#attached' => ['library' => ['richterhofos/anbauplan']],
+      '#cache' => ['tags' => ['asset_list', 'log_list', 'config:flag_list', Anbauplan::CACHE_TAG], 'contexts' => ['url.query_args', 'user']],
+      'reiter' => AnbauplanForm::reiter(NULL),
+      'kopf' => [
+        '#type' => 'container',
+        '#attributes' => ['class' => ['rh-kopfzeile']],
+        'hinweis' => ['#markup' => '<p class="rh-hinweis">Kulturen entstehen bei „Aussaat“ (App oder Feldarbeit). Geerntete oder beendete Kulturen archivieren, dann verschwinden sie hier. Was nächstes Jahr wo steht, legst du im Anbauplan fest.</p>'],
+        'plan' => $this->planKnopf($planjahr, Anbauplan::gibtEs($planjahr) ? 'Anbauplan ' . $planjahr : '+ Anbauplan ' . $planjahr),
+      ],
       'chips' => $chips,
       'tabelle' => [
         '#type' => 'table',
@@ -171,6 +185,104 @@ class ListenController extends ControllerBase {
         '#empty' => 'Keine Felder gefunden.',
         '#attributes' => ['class' => ['rh-tabelle']],
       ],
+      'zusammenfassung' => Anbauplan::zusammenfassung(Anbauplan::stand((int) date('Y')), $felder, 'Zusammenfassung ' . date('Y')),
+    ];
+  }
+
+  /**
+   * /kulturen?jahr=2027 – Anbauplan ansehen.
+   */
+  protected function plan(int $jahr, string $filter): array {
+    $felder = Hof::felder();
+    $gespeichert = Anbauplan::laden($jahr);
+    $vorjahr = Anbauplan::stand($jahr - 1);
+    $vorschlag = Anbauplan::uebernahme($jahr);
+    $da = Anbauplan::gibtEs($jahr);
+
+    $zuordnung = [];
+    foreach ($felder as $id => $feld) {
+      $k = (string) ($gespeichert[$id]['kultur'] ?? '');
+      if (!$da && isset($vorschlag[$id])) {
+        $k = $vorschlag[$id];
+      }
+      $zuordnung[$id] = $k;
+    }
+
+    $je = [];
+    foreach ($zuordnung as $k) {
+      if ($k !== '') {
+        $je[$k] = ($je[$k] ?? 0) + 1;
+      }
+    }
+    ksort($je, SORT_NATURAL | SORT_FLAG_CASE);
+    $leer = count(array_filter($zuordnung, fn($k) => $k === ''));
+
+    $zeilen = [];
+    foreach ($felder as $id => $feld) {
+      $k = $zuordnung[$id];
+      if ($filter === '-' && $k !== '') {
+        continue;
+      }
+      if ($filter !== '' && $filter !== '-' && $k !== $filter) {
+        continue;
+      }
+      $url = Hof::link($feld);
+      $vj = $vorjahr[$id] ?? '';
+      $wechsel = $k !== '' && $vj !== '' && mb_strtolower($k) !== mb_strtolower($vj);
+      $zeilen[] = [
+        ['data' => $url ? Link::fromTextAndUrl($feld->label(), Url::fromUserInput($url)) : $feld->label(), 'class' => ['rh-feld']],
+        ['data' => Aufzeichnung::z(Aufzeichnung::feldgroesse($feld)), 'class' => ['rh-zahl-r']],
+        ['data' => ['#markup' => $vj !== '' ? Html::escape($vj) : '<span class="rh-leer">–</span>']],
+        ['data' => ['#markup' => $k !== ''
+          ? '<span class="rh-marke">' . Html::escape($k) . '</span>' . (Anbauplan::istMehrjaehrig($k) && !$wechsel && $vj !== '' ? ' <small class="rh-mehrj">bleibt</small>' : '')
+          : '<span class="rh-leer">noch offen</span>',
+        ]],
+        Html::escape((string) ($gespeichert[$id]['notiz'] ?? '')),
+      ];
+    }
+
+    $chips = [
+      '#type' => 'inline_template',
+      '#template' => '<nav class="rh-chips" aria-label="Nach Kultur filtern">'
+        . '<a class="rh-chip{{ filter == \'\' ? \' is-aktiv\' }}" href="?jahr={{ jahr }}">Alle <b>{{ alle }}</b></a>'
+        . '{% for art, n in arten %}<a class="rh-chip{{ filter == art ? \' is-aktiv\' }}" href="?jahr={{ jahr }}&amp;kultur={{ art|url_encode }}">{{ art }} <b>{{ n }}</b></a>{% endfor %}'
+        . '{% if leer %}<a class="rh-chip{{ filter == \'-\' ? \' is-aktiv\' }}" href="?jahr={{ jahr }}&amp;kultur=-">noch offen <b>{{ leer }}</b></a>{% endif %}'
+        . '<button type="button" class="rh-chip rh-drucken">Drucken</button></nav>',
+      '#context' => ['jahr' => $jahr, 'filter' => $filter, 'alle' => count($felder), 'arten' => $je, 'leer' => $leer],
+    ];
+
+    return [
+      '#title' => 'Anbauplan ' . $jahr,
+      '#attached' => ['library' => ['richterhofos/anbauplan']],
+      '#cache' => ['tags' => ['asset_list', 'log_list', 'config:flag_list', Anbauplan::CACHE_TAG], 'contexts' => ['url.query_args', 'user']],
+      'reiter' => AnbauplanForm::reiter($jahr),
+      'kopf' => [
+        '#type' => 'container',
+        '#attributes' => ['class' => ['rh-kopfzeile']],
+        'hinweis' => ['#markup' => '<p class="rh-hinweis">' . ($da
+          ? 'Geplant: was ' . $jahr . ' auf welchem Feld stehen soll.'
+          : 'Für ' . $jahr . ' ist noch nichts gespeichert. Mehrjährige Kulturen aus ' . ($jahr - 1) . ' sind schon vorgeschlagen.') . '</p>'],
+        'plan' => $this->planKnopf($jahr, $da ? 'Plan bearbeiten' : '+ Anbauplan ' . $jahr . ' erstellen'),
+      ],
+      'chips' => $chips,
+      'tabelle' => [
+        '#type' => 'table',
+        '#header' => ['Feld', 'Hektar', 'Vorjahr ' . ($jahr - 1), 'Kultur ' . $jahr, 'Sorte / Notiz'],
+        '#rows' => $zeilen,
+        '#empty' => 'Keine Felder gefunden.',
+        '#attributes' => ['class' => ['rh-tabelle']],
+      ],
+      'zusammenfassung' => Anbauplan::zusammenfassung($zuordnung, $felder, 'Zusammenfassung Anbauplan ' . $jahr . ($da ? '' : ' (Vorschlag)')),
+    ];
+  }
+
+  protected function planKnopf(int $jahr, string $text): array {
+    $url = Url::fromRoute('richterhofos.anbauplan', ['jahr' => $jahr]);
+    if (!$url->access()) {
+      return [];
+    }
+    return Link::fromTextAndUrl($text, $url)->toRenderable() + [
+      '#attributes' => ['class' => ['rh-knopf', 'rh-knopf--haupt']],
     ];
   }
 

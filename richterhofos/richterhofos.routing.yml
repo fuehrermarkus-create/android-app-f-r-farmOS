@@ -50,6 +50,15 @@ richterhofos.kulturen:
     _title: 'Was wächst wo'
   requirements:
     _user_is_logged_in: 'TRUE'
+richterhofos.anbauplan:
+  path: '/kulturen/plan/{jahr}'
+  defaults:
+    _form: '\Drupal\richterhofos\Form\AnbauplanForm'
+    _title_callback: '\Drupal\richterhofos\Form\AnbauplanForm::titel'
+    jahr: 0
+  requirements:
+    _entity_create_access: 'asset:plant'
+    jahr: '\d+'
 richterhofos.bluehflaeche:
   path: '/kulturen/bluehflaeche/{asset}'
   defaults:

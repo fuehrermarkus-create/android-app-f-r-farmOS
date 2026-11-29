@@ -84,3 +84,13 @@ fieldset.rh-auswahlknoepfe .fieldset__description, fieldset.rh-auswahlknoepfe .f
 fieldset.rh-auswahlknoepfe--gross input[type=radio] + label { padding: .7rem 1.4rem !important; font-size: 1.05rem; }
 .gin--dark-mode .rh-auswahlknoepfe input[type=radio] + label { background: #1d2420; border-color: #2e3631; color: #e8ece9; }
 .gin--dark-mode .rh-auswahlknoepfe input[type=radio]:checked + label { background: #3f8a4c; color: #fff; }
+
+/* Zusammenfassung Flächen je Kultur (Kulturen, Anbauplan). */
+.rh-zusammenfassung { margin-top: 2rem; }
+.rh-zusammenfassung h2 { font-size: 1.2rem; margin: 0 0 .5rem; }
+.rh-zusammenfassung .rh-tabelle { max-width: 640px; }
+.rh-zusammenfassung tfoot td, .rh-zusammenfassung tfoot th { border-top: 2px solid #2f6b3a; background: #f1f5f2; }
+.rh-zusammenfassung .rh-davon { font-weight: 400; color: #66736a; background: transparent !important; border-top: 0 !important; }
+.rh-zahl-r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rh-mehrj { color: #66736a; font-size: .78rem; }
+.gin--dark-mode .rh-zusammenfassung tfoot td, .gin--dark-mode .rh-zusammenfassung tfoot th { background: #1d2420; }
