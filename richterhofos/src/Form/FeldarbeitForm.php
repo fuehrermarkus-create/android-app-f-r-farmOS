@@ -329,13 +329,19 @@ class FeldarbeitForm extends FormBase {
     // ---- Felder
     $form['felder'] = $this->felderAuswahl($alt['felder'] ?? []);
 
+    // Laufende Summe: ausgewählte Felder, Hektar, Menge (per JavaScript)
+    $form['summe'] = [
+      '#markup' => '<div class="rh-auswahlsumme" aria-live="polite">Noch keine Felder ausgewählt.</div>',
+      '#weight' => 90,
+    ];
     $form['notiz'] = [
       '#type' => 'textarea',
       '#title' => 'Notiz (optional)',
       '#rows' => 2,
       '#default_value' => $alt['notiz'] ?? '',
     ];
-    $form['aktionen'] = ['#type' => 'actions'];
+    $form['notiz']['#weight'] = 95;
+    $form['aktionen'] = ['#type' => 'actions', '#weight' => 100];
     $form['aktionen']['weiter'] = [
       '#type' => 'submit',
       '#value' => 'Weiter zur Kontrolle',
@@ -400,10 +406,12 @@ class FeldarbeitForm extends FormBase {
     $kulturen = Hof::kulturenJeFeld();
     $blueh = array_flip(Hof::bluehflaechen());
     $gruppen = [];
+    $groessen = [];
     foreach (Hof::felder() as $id => $feld) {
       $arten = array_unique(array_column($kulturen[$id] ?? [], 'art'));
       $gruppe = isset($blueh[(string) $id]) ? '🌼 Blühflächen' : ($arten ? implode(', ', $arten) : 'Ohne Kultur');
       $ha = Aufzeichnung::feldgroesse($feld);
+      $groessen[$id] = $ha;
       $gruppen[$gruppe][$id] = $feld->label() . ($ha ? ' · ' . Aufzeichnung::z($ha, 2) . ' ha' : '');
     }
     $rang = fn($g) => $g === 'Ohne Kultur' ? 2 : ($g === '🌼 Blühflächen' ? 1 : 0);
@@ -427,6 +435,9 @@ class FeldarbeitForm extends FormBase {
           '#default_value' => array_values(array_intersect(array_map('strval', array_keys($felder)), array_map('strval', $gewaehlt))),
         ],
       ];
+      foreach (array_keys($felder) as $id) {
+        $teil['g' . ($n - 1)]['auswahl'][$id] = ['#attributes' => ['data-ha' => (string) ($groessen[$id] ?? 0)]];
+      }
     }
     return $teil;
   }
@@ -641,6 +652,8 @@ class FeldarbeitForm extends FormBase {
       $form['zeilen'][$id] = $zeile;
     }
 
+    $form['zeilen']['#footer'] = [$this->summenzeile($arbeit, $teil, $rechnung, count($felder))];
+
     $form['aktionen'] = ['#type' => 'actions'];
     $form['aktionen']['speichern'] = [
       '#type' => 'submit',
@@ -660,6 +673,44 @@ class FeldarbeitForm extends FormBase {
       '#limit_validation_errors' => [],
     ];
     return $form;
+  }
+
+  /**
+   * Summenzeile der Kontrolltabelle: Fläche, Menge, Stickstoff bzw. Ernte gesamt und Ø je ha.
+   */
+  protected function summenzeile(string $arbeit, array $teil, array $rechnung, int $anzahl): array {
+    $ha = array_sum(array_map(fn($r) => (float) ($r['flaeche'] ?? 0), $rechnung));
+    $fett = fn($t) => ['data' => ['#markup' => '<strong>' . htmlspecialchars($t) . '</strong>']];
+    $zeile = [$fett('Summe · ' . $anzahl . ' ' . ($anzahl === 1 ? 'Feld' : 'Felder')), '', $fett(Aufzeichnung::z($ha, 2) . ' ha')];
+    if ($arbeit === 'ernte') {
+      $e = $teil['einheit'] ?? '';
+      $m = array_sum(array_map(fn($r) => (float) ($r['menge'] ?? 0), $rechnung));
+      $m3 = array_sum(array_map(fn($r) => (float) ($r['m3'] ?? 0), $rechnung));
+      $t = array_sum(array_map(fn($r) => (float) ($r['t'] ?? 0), $rechnung));
+      $zeile[] = $fett(Aufzeichnung::z($m, 1) . ' ' . $e);
+      $zeile[] = $fett($m3 ? Aufzeichnung::z($m3, 1) : '–');
+      $zeile[] = $fett(($m3 && $ha) ? 'Ø ' . Aufzeichnung::z($m3 / $ha, 1) : '–');
+      $zeile[] = $fett($t ? Aufzeichnung::z($t, 2) : '–');
+      $zeile[] = $fett(($t && $ha) ? 'Ø ' . Aufzeichnung::z($t / $ha, 2) : '–');
+      return $zeile;
+    }
+    if ($arbeit === 'aussaat') {
+      return $zeile;
+    }
+    $e = $teil['menge']['einheit'] ?? '';
+    $gesamt = array_sum(array_map(fn($r) => (float) ($r['gesamt'] ?? 0), $rechnung));
+    $zeile[] = $fett(($gesamt && $ha) ? 'Ø ' . Aufzeichnung::z($gesamt / $ha) . ' ' . $e . '/ha' : '–');
+    $zeile[] = $fett($gesamt ? Aufzeichnung::z($gesamt) . ' ' . $e : '–');
+    if ($arbeit === 'duengung') {
+      $n = 0.0;
+      foreach ($rechnung as $r) {
+        if ($r['n_ha'] !== NULL && $r['flaeche']) {
+          $n += $r['n_ha'] * $r['flaeche'];
+        }
+      }
+      $zeile[] = $fett($n ? 'Ø ' . Aufzeichnung::z($ha ? $n / $ha : NULL, 1) . ' · ' . Aufzeichnung::z($n, 0) . ' kg N gesamt' : '–');
+    }
+    return $zeile;
   }
 
   /**

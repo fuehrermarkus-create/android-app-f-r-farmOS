@@ -341,6 +341,140 @@ class AufzeichnungenController extends ControllerBase {
       ],
       '#attributes' => ['class' => ['rh-tabelle', 'rh-summen']],
     ];
+    // ---- Statistik: Mengen, Stickstoff, Mittelwerte je Feld und je Dünger
+    $mengen = [];
+    $je_duenger = [];
+    $feld_zeilen = [];
+    $n_felder = [];
+    $ha_felder = 0.0;
+    foreach ($felder as $f) {
+      $f_m = [];
+      $f_n = 0.0;
+      $f_n_bekannt = FALSE;
+      foreach ($f['eintraege'] as $z) {
+        $e = $z['einheit_basis'] ?: '';
+        if ($z['gesamt'] !== NULL) {
+          $mengen[$e] = ($mengen[$e] ?? 0) + $z['gesamt'];
+          $f_m[$e] = ($f_m[$e] ?? 0) + $z['gesamt'];
+        }
+        if ($z['n_gesamt'] !== NULL) {
+          $f_n += $z['n_gesamt'];
+          $f_n_bekannt = TRUE;
+        }
+        $k = ($z['mittel'] ?: 'ohne Angabe') . '|' . $e;
+        $je_duenger[$k]['gaben'] = ($je_duenger[$k]['gaben'] ?? 0) + 1;
+        $je_duenger[$k]['menge'] = ($je_duenger[$k]['menge'] ?? 0) + (float) ($z['gesamt'] ?? 0);
+        $je_duenger[$k]['ha'] = ($je_duenger[$k]['ha'] ?? 0) + (float) ($z['flaeche'] ?? 0);
+        $je_duenger[$k]['n'] = ($je_duenger[$k]['n'] ?? 0) + (float) ($z['n_gesamt'] ?? 0);
+      }
+      $g = $f['groesse'];
+      if ($g) {
+        $ha_felder += $g;
+      }
+      if ($f_n_bekannt) {
+        $n_felder[] = $f_n;
+      }
+      $menge_text = implode(', ', array_map(fn($e, $m) => Aufzeichnung::z($m, 1) . ' ' . $e, array_keys($f_m), $f_m));
+      $feld_zeilen[] = [
+        $f['feld'] ?: 'ohne Feld',
+        Aufzeichnung::z($g, 2),
+        count($f['eintraege']),
+        $menge_text ?: '–',
+        $f_n_bekannt ? Aufzeichnung::z($f_n, 1) : '–',
+        ($f_n_bekannt && $g) ? Aufzeichnung::z($f_n / $g, 1) : '–',
+      ];
+    }
+    $n_summe = array_sum($je_art);
+    $anzahl_felder = count($felder);
+    $m3 = $mengen['m³'] ?? 0.0;
+    $fett = fn($t) => ['data' => ['#markup' => '<strong>' . htmlspecialchars((string) $t) . '</strong>']];
+    if ($anzahl_felder) {
+      $feld_zeilen[] = [
+        $fett('Mittelwert je Feld'),
+        $fett(Aufzeichnung::z($ha_felder / $anzahl_felder, 2)),
+        $fett(Aufzeichnung::z(count($eintraege) / $anzahl_felder, 1)),
+        $fett($m3 ? Aufzeichnung::z($m3 / $anzahl_felder, 1) . ' m³' : '–'),
+        $fett($n_felder ? Aufzeichnung::z(array_sum($n_felder) / count($n_felder), 1) : '–'),
+        $fett($ha_felder && $n_summe ? Aufzeichnung::z($n_summe / $ha_felder, 1) : '–'),
+      ];
+    }
+
+    $kennzahlen = [
+      ['Düngungen (Einträge)', (string) count($eintraege)],
+      ['Gedüngte Felder', (string) $anzahl_felder],
+      ['Gedüngte Fläche', Aufzeichnung::z($ha_felder, 2) . ' ha'],
+    ];
+    foreach (['m³' => 'Ausgebrachte Menge flüssig (Gülle, Jauche, Gärrest)', 't' => 'Ausgebrachte Menge fest (Mist, Kompost)', 'kg' => 'Ausgebrachte Menge Mineraldünger'] as $e => $titel) {
+      if (!empty($mengen[$e])) {
+        $kennzahlen[] = [$titel, Aufzeichnung::z($mengen[$e], $e === 'kg' ? 0 : 1) . ' ' . $e];
+      }
+    }
+    foreach ($mengen as $e => $m) {
+      if (!in_array($e, ['m³', 't', 'kg'], TRUE) && $m) {
+        $kennzahlen[] = ['Ausgebrachte Menge (' . ($e ?: 'ohne Einheit') . ')', Aufzeichnung::z($m, 1) . ' ' . $e];
+      }
+    }
+    if ($m3 && $ha_felder) {
+      $m3_ha = 0.0;
+      foreach ($eintraege as $z) {
+        if (($z['einheit_basis'] ?? '') === 'm³') {
+          $m3_ha += (float) ($z['flaeche'] ?? 0);
+        }
+      }
+      if ($m3_ha) {
+        $kennzahlen[] = ['Ø Gülle/Jauche je ha (auf den begüllten Flächen)', Aufzeichnung::z($m3 / $m3_ha, 1) . ' m³/ha'];
+      }
+    }
+    $kennzahlen[] = [$fett('Stickstoff gesamt'), $fett(Aufzeichnung::z($n_summe, 0) . ' kg N')];
+    if ($anzahl_felder) {
+      $kennzahlen[] = ['Ø Stickstoff je Feld', ($n_felder ? Aufzeichnung::z(array_sum($n_felder) / count($n_felder), 1) : '–') . ' kg N'];
+    }
+    if ($ha_felder) {
+      $kennzahlen[] = ['Ø Stickstoff je ha gedüngter Fläche', Aufzeichnung::z($n_summe / $ha_felder, 1) . ' kg N/ha'];
+    }
+    if ($gesamtflaeche) {
+      $kennzahlen[] = ['Ø Stickstoff je ha aller Felder', Aufzeichnung::z($n_summe / $gesamtflaeche, 1) . ' kg N/ha'];
+    }
+
+    ksort($je_duenger, SORT_NATURAL | SORT_FLAG_CASE);
+    $duenger_zeilen = [];
+    foreach ($je_duenger as $k => $d) {
+      [$name, $e] = explode('|', $k);
+      $duenger_zeilen[] = [
+        $name,
+        (string) $d['gaben'],
+        $d['menge'] ? Aufzeichnung::z($d['menge'], 1) . ' ' . $e : '–',
+        Aufzeichnung::z($d['ha'], 2),
+        ($d['menge'] && $d['ha']) ? Aufzeichnung::z($d['menge'] / $d['ha'], 1) . ' ' . $e . '/ha' : '–',
+        $d['n'] ? Aufzeichnung::z($d['n'], 0) : '–',
+        ($d['n'] && $d['ha']) ? Aufzeichnung::z($d['n'] / $d['ha'], 1) : '–',
+      ];
+    }
+
+    $build['statistik_titel'] = ['#markup' => '<h3 class="rh-abschnitt">Statistik ' . $jahr . '</h3>'];
+    $build['statistik'] = [
+      '#type' => 'table',
+      '#header' => ['Kennzahl', 'Wert'],
+      '#rows' => $kennzahlen,
+      '#attributes' => ['class' => ['rh-tabelle', 'rh-summen']],
+    ];
+    $build['je_duenger_titel'] = ['#markup' => '<h3 class="rh-abschnitt">Je Dünger</h3>'];
+    $build['je_duenger'] = [
+      '#type' => 'table',
+      '#header' => ['Dünger', 'Gaben', 'Menge gesamt', 'Fläche ha', 'Ø je ha', 'kg N', 'Ø kg N/ha'],
+      '#rows' => $duenger_zeilen,
+      '#empty' => '–',
+      '#attributes' => ['class' => ['rh-tabelle', 'rh-aufzeichnung']],
+    ];
+    $build['je_feld_titel'] = ['#markup' => '<h3 class="rh-abschnitt">Je Feld</h3>'];
+    $build['je_feld'] = [
+      '#type' => 'table',
+      '#header' => ['Feld', 'ha', 'Gaben', 'Menge', 'kg N', 'kg N/ha'],
+      '#rows' => $feld_zeilen,
+      '#empty' => '–',
+      '#attributes' => ['class' => ['rh-tabelle', 'rh-aufzeichnung']],
+    ];
+
     $build['hinweis'] = [
       '#markup' => '<p class="rh-hinweis">Nicht enthalten: Stickstoffanfall aus der Tierhaltung, Ab- und Übergabe von '
       . 'Wirtschaftsdünger, Bedarf je Kultur nach Ertragslage. Diese Werte für die betriebsbezogene Aufzeichnung '

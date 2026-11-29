@@ -9,3 +9,12 @@
 .rh-kontrollkopf strong { font-size: 1.2rem; margin-left: .35rem; }
 .rh-kontrollkopf p { margin: .3rem 0; }
 .rh-kontrolle input[type=number] { max-width: 7rem; }
+.rh-auswahlsumme {
+  position: sticky; bottom: 0; z-index: 5; margin: 1rem 0; padding: .8rem 1rem; border-radius: 12px;
+  background: #f1f5f2; border: 1px solid #d7e2da; color: #3b4a40;
+}
+.rh-auswahlsumme.is-aktiv { background: #2f6b3a; border-color: #2f6b3a; color: #fff; box-shadow: 0 -4px 16px rgba(0,0,0,.08); }
+.rh-kontrolle tfoot td { border-top: 2px solid #2f6b3a; background: #f1f5f2; }
+.gin--dark-mode .rh-auswahlsumme { background: #1d2420; border-color: #2e3631; color: #e8ece9; }
+.gin--dark-mode .rh-auswahlsumme.is-aktiv { background: #3f8a4c; }
+.gin--dark-mode .rh-kontrolle tfoot td { background: #1d2420; }

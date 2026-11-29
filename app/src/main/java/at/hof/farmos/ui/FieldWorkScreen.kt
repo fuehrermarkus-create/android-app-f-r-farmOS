@@ -436,6 +436,37 @@ fun FieldWorkScreen(
                     }
                     if (info.isNotBlank()) Text(info, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
+                // ---- Summe über alle gewählten Felder
+                val summe = buildList {
+                    add("${chosenFields.size} ${if (chosenFields.size == 1) "Feld" else "Felder"} · ${fmtN(totalArea)} ha")
+                    if (work == FieldWork.HARVEST) {
+                        val m = chosenFields.sumOf { harvestAmounts[it.id]?.replace(',', '.')?.toDoubleOrNull() ?: 0.0 }
+                        if (m > 0) {
+                            add("${fmtN(m)} $unit")
+                            volPerUnit?.let { v -> add("${fmtN(m * v)} m³" + if (totalArea > 0) " (Ø ${fmtN(m * v / totalArea)} m³/ha)" else "") }
+                            tonsPerUnit?.let { t -> add("${fmtN(m * t)} t" + if (totalArea > 0) " (Ø ${fmtN(m * t / totalArea)} t/ha)" else "") }
+                        }
+                    } else if (rate != null && totalArea > 0) {
+                        val basis = unit.removeSuffix("/ha")
+                        if (work != FieldWork.SEEDING || basis == "kg") add("gesamt ${fmtN(rate * totalArea)} $basis")
+                        if (work == FieldWork.FERTILIZING) nContent.replace(',', '.').toDoubleOrNull()?.let { n ->
+                            val nHa = rate * if (unit.startsWith("kg")) n / 100 else n
+                            add("${fmtN(nHa * totalArea)} kg N (Ø ${fmtN(nHa)} kg N/ha)")
+                        }
+                    }
+                }
+                androidx.compose.material3.Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        "Summe: " + summe.joinToString(" · "),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
             }
             if (!multi && work != FieldWork.HARVEST) OutlinedTextField(
                 treated, { treated = it; treatedEdited = true },
