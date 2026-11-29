@@ -18,7 +18,7 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 class TodoController extends ControllerBase {
 
   public function seite(): array {
-    $filter = (string) $this->getRequest()->query->get('wer', '');
+    $filter = (string) \Drupal::request()->query->get('wer', '');
     $liste = Todo::liste();
     $ich = (int) $this->currentUser()->id();
 
@@ -116,7 +116,7 @@ class TodoController extends ControllerBase {
    */
   public function zeile(array $t): array {
     $log = $t['log'];
-    $query = array_intersect_key($this->getRequest()->query->all(), ['wer' => TRUE]);
+    $query = array_intersect_key(\Drupal::request()->query->all(), ['wer' => TRUE]);
     $haken = Url::fromRoute('richterhofos.todo_umschalten', ['log' => $t['id']], ['query' => $query]);
     $bearbeiten = $log->toUrl('edit-form');
     return [
@@ -142,7 +142,7 @@ class TodoController extends ControllerBase {
     $erledigt = $log->get('status')->value === 'pending';
     Todo::setzen($log, $erledigt);
     $this->messenger()->addStatus(($erledigt ? '✓ Erledigt: ' : 'Wieder offen: ') . $log->label());
-    $query = array_intersect_key($this->getRequest()->query->all(), ['wer' => TRUE]);
+    $query = array_intersect_key(\Drupal::request()->query->all(), ['wer' => TRUE]);
     $ziel = Url::fromRoute('richterhofos.todo', [], ['query' => $query]);
     return new RedirectResponse($ziel->toString());
   }

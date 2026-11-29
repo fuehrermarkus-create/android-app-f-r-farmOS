@@ -36,9 +36,10 @@ class Todo {
     $basis = fn() => $speicher->getQuery()->accessCheck(TRUE)
       ->condition('type', self::ART)
       ->condition('category', $kat);
-    $offen = $speicher->loadMultiple($basis()->condition('status', 'pending')->execute());
-    $fertig = $speicher->loadMultiple($basis()->condition('status', 'pending', '<>')
-      ->sort('timestamp', 'DESC')->range(0, $erledigt)->execute());
+    $offen_ids = $basis()->condition('status', 'pending')->execute();
+    $offen = $offen_ids ? $speicher->loadMultiple($offen_ids) : [];
+    $fertig = $erledigt > 0 ? $speicher->loadMultiple($basis()->condition('status', 'pending', '<>')
+      ->sort('timestamp', 'DESC')->range(0, $erledigt)->execute()) : [];
     $offen = array_map([self::class, 'lesen'], $offen);
     usort($offen, fn($a, $b) => [$a['faellig'] ?? '9999', $a['zeit']] <=> [$b['faellig'] ?? '9999', $b['zeit']]);
     return ['offen' => $offen, 'erledigt' => array_values(array_map([self::class, 'lesen'], $fertig))];

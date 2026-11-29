@@ -31,7 +31,7 @@ class StartController extends ControllerBase {
       '#aktionen' => $this->aktionen(),
       '#arbeiten' => $etm->hasDefinition('log') ? $this->arbeiten() : [],
       '#listen' => $etm->hasDefinition('taxonomy_term') ? $this->listen() : [],
-      '#todos' => $etm->hasDefinition('log') ? $this->todos() : [],
+      '#todos' => $this->todos(),
       '#fotos' => $this->fotos(),
       '#links' => [
         'fotos' => $this->url('/fotos'),

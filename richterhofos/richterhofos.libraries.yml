@@ -1,15 +1,15 @@
 oberflaeche:
-  version: 1.9.0
+  version: 1.9.1
   css:
     theme:
       css/oberflaeche.css: {}
 start:
-  version: 1.9.0
+  version: 1.9.1
   css:
     theme:
       css/start.css: {}
 listen:
-  version: 1.9.0
+  version: 1.9.1
   css:
     theme:
       css/start.css: {}
@@ -20,7 +20,7 @@ listen:
     - core/drupal
     - core/once
 aufzeichnungen:
-  version: 1.9.0
+  version: 1.9.1
   css:
     theme:
       css/start.css: {}
@@ -32,7 +32,7 @@ aufzeichnungen:
     - core/drupal
     - core/once
 feldarbeit:
-  version: 1.9.0
+  version: 1.9.1
   css:
     theme:
       css/listen.css: {}
@@ -44,7 +44,7 @@ feldarbeit:
     - core/drupal
     - core/once
 anbauplan:
-  version: 1.9.0
+  version: 1.9.1
   css:
     theme:
       css/start.css: {}
@@ -58,7 +58,7 @@ anbauplan:
     - core/once
     - core/drupalSettings
 todo:
-  version: 1.9.0
+  version: 1.9.1
   css:
     theme:
       css/start.css: {}
