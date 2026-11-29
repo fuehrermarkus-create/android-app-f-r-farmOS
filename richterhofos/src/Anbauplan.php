@@ -28,6 +28,17 @@ class Anbauplan {
   ];
 
   /**
+   * Wortteile von Kulturen, die im Herbst gesät werden (für die Ernte im
+   * folgenden Sommer).
+   */
+  const HERBST = ['winter', 'triticale', 'dinkel', 'roggen', 'emmer', 'einkorn'];
+
+  /**
+   * Anbauzeitpunkte. Der Plan gilt immer für das Erntejahr.
+   */
+  const ANBAU = ['herbst', 'fruehjahr', 'mehrjaehrig'];
+
+  /**
    * Vorschläge im Eingabefeld (dazu kommen alle Pflanzenarten aus farmOS).
    */
   const VORSCHLAEGE = [
@@ -97,7 +108,8 @@ class Anbauplan {
       return $plan;
     }
     $stand = [];
-    foreach (Hof::kulturenJeFeld() as $id => $kulturen) {
+    foreach (self::pflanzen() as $id => $kulturen) {
+      $kulturen = array_filter($kulturen, fn($k) => $k['erntejahr'] <= $jahr);
       $arten = array_values(array_unique(array_column($kulturen, 'art')));
       if ($arten) {
         $stand[$id] = implode(', ', $arten);
@@ -174,6 +186,128 @@ class Anbauplan {
   }
 
   /**
+   * Anbauzeitpunkt raten: mehrjährig, Herbst (Wintergetreide …) oder Frühjahr.
+   */
+  public static function anbauzeit(?string $kultur): string {
+    $k = mb_strtolower(trim((string) $kultur));
+    if ($k === '') {
+      return '';
+    }
+    if (self::istMehrjaehrig($k)) {
+      return 'mehrjaehrig';
+    }
+    foreach (self::HERBST as $teil) {
+      if (str_contains($k, $teil)) {
+        return 'herbst';
+      }
+    }
+    return 'fruehjahr';
+  }
+
+  /**
+   * „Herbst 2026“, „Frühjahr 2027“ oder „mehrjährig“ für das Erntejahr $jahr.
+   */
+  public static function anbauText(?string $anbau, int $jahr, bool $symbol = FALSE): string {
+    $texte = [
+      'herbst' => ['🍂', 'Herbst ' . ($jahr - 1)],
+      'fruehjahr' => ['🌱', 'Frühjahr ' . $jahr],
+      'mehrjaehrig' => ['♾', 'mehrjährig'],
+    ];
+    if (!isset($texte[(string) $anbau])) {
+      return '';
+    }
+    return ($symbol ? $texte[$anbau][0] . ' ' : '') . $texte[$anbau][1];
+  }
+
+  /**
+   * Optionen für die Auswahl „Anbau“.
+   */
+  public static function anbauOptionen(int $jahr): array {
+    $o = [];
+    foreach (self::ANBAU as $a) {
+      $o[$a] = self::anbauText($a, $jahr, TRUE);
+    }
+    return $o;
+  }
+
+  /**
+   * Aktive Kulturen in farmOS je Feld, mit Erntejahr.
+   *
+   * Herbstkulturen (Wintergetreide, Winterraps …), die ab Juli gesät wurden,
+   * gehören zur Ernte im nächsten Jahr.
+   */
+  public static function pflanzen(): array {
+    static $cache = NULL;
+    if ($cache !== NULL) {
+      return $cache;
+    }
+    $jetzt = (int) date('Y');
+    $cache = [];
+    foreach (Hof::kulturenJeFeld() as $id => $kulturen) {
+      foreach ($kulturen as $k) {
+        $seit = $k['seit'] ?? NULL;
+        $jahr = $seit ? (int) date('Y', $seit) : $jetzt;
+        if ($seit && (int) date('n', $seit) >= 7 && self::anbauzeit($k['art']) === 'herbst') {
+          $jahr++;
+        }
+        $k['erntejahr'] = min($jahr, $jetzt + 1);
+        $cache[$id][] = $k;
+      }
+    }
+    return $cache;
+  }
+
+  /**
+   * Im Herbst schon gesäte Kulturen für das Erntejahr $jahr: [Feld-ID => Kultur].
+   */
+  public static function herbstsaaten(int $jahr): array {
+    $ergebnis = [];
+    foreach (self::pflanzen() as $id => $kulturen) {
+      $arten = array_unique(array_column(array_filter($kulturen, fn($k) => $k['erntejahr'] === $jahr && $jahr > (int) date('Y')), 'art'));
+      if ($arten) {
+        $ergebnis[$id] = implode(', ', $arten);
+      }
+    }
+    return $ergebnis;
+  }
+
+  /**
+   * Der Plan, wie er gilt: [Feld-ID => kultur, anbau, notiz, quelle].
+   *
+   * Quelle: plan (gespeichert), gesaet (im Herbst schon gesät),
+   * vorjahr (mehrjährig übernommen, nur solange nichts gespeichert ist), leer.
+   */
+  public static function zeilen(int $jahr, array $felder): array {
+    $gespeichert = self::laden($jahr);
+    $da = self::gibtEs($jahr);
+    $gesaet = self::herbstsaaten($jahr);
+    $vorjahr = self::stand($jahr - 1);
+    $zeilen = [];
+    foreach ($felder as $id => $feld) {
+      $g = $gespeichert[$id] ?? [];
+      $kultur = trim((string) ($g['kultur'] ?? ''));
+      $z = ['kultur' => '', 'anbau' => '', 'notiz' => (string) ($g['notiz'] ?? ''), 'quelle' => 'leer'];
+      if ($kultur !== '') {
+        $z['kultur'] = $kultur;
+        $z['anbau'] = in_array($g['anbau'] ?? '', self::ANBAU, TRUE) ? $g['anbau'] : self::anbauzeit($kultur);
+        $z['quelle'] = 'plan';
+      }
+      elseif (isset($gesaet[$id])) {
+        $z['kultur'] = $gesaet[$id];
+        $z['anbau'] = 'herbst';
+        $z['quelle'] = 'gesaet';
+      }
+      elseif (!$da && self::istMehrjaehrig($vorjahr[$id] ?? '')) {
+        $z['kultur'] = $vorjahr[$id];
+        $z['anbau'] = 'mehrjaehrig';
+        $z['quelle'] = 'vorjahr';
+      }
+      $zeilen[$id] = $z;
+    }
+    return $zeilen;
+  }
+
+  /**
    * Alle bekannten Kulturnamen für die Auswahlliste.
    */
   public static function vorschlaege(): array {
@@ -204,8 +338,9 @@ class Anbauplan {
    * @param array $felder
    *   Alle aktiven Felder [ID => Asset].
    */
-  public static function zusammenfassung(array $zuordnung, array $felder, string $titel): array {
+  public static function zusammenfassung(array $zuordnung, array $felder, string $titel, ?array $anbau = NULL, int $jahr = 0): array {
     $je = [];
+    $je_anbau = [];
     $offen = ['n' => 0, 'ha' => 0.0];
     $gesamt_ha = 0.0;
     $ohne_groesse = 0;
@@ -223,8 +358,27 @@ class Anbauplan {
       }
       $je[$kultur]['n'] = ($je[$kultur]['n'] ?? 0) + 1;
       $je[$kultur]['ha'] = ($je[$kultur]['ha'] ?? 0.0) + (float) $ha;
+      if ($anbau !== NULL) {
+        $a = $anbau[$id] ?? '' ?: self::anbauzeit($kultur);
+        $je[$kultur]['anbau'][$a] = TRUE;
+        $je_anbau[$a]['n'] = ($je_anbau[$a]['n'] ?? 0) + 1;
+        $je_anbau[$a]['ha'] = ($je_anbau[$a]['ha'] ?? 0.0) + (float) $ha;
+      }
     }
     uksort($je, fn($a, $b) => ($je[$b]['ha'] <=> $je[$a]['ha']) ?: strnatcasecmp($a, $b));
+
+    $mitAnbau = $anbau !== NULL;
+    $prozent = fn(float $h) => $gesamt_ha > 0 ? Aufzeichnung::z($h * 100 / $gesamt_ha, 1) . ' %' : '';
+    $zeile = function (array $erste, string $anbauText, int $n, float $h, array $klasse = []) use ($mitAnbau, $prozent) {
+      $z = [$erste];
+      if ($mitAnbau) {
+        $z[] = ['data' => $anbauText, 'class' => $klasse];
+      }
+      $z[] = ['data' => $n, 'class' => array_merge(['rh-zahl-r'], $klasse)];
+      $z[] = ['data' => Aufzeichnung::z($h), 'class' => array_merge(['rh-zahl-r'], $klasse)];
+      $z[] = ['data' => $prozent($h), 'class' => array_merge(['rh-zahl-r'], $klasse)];
+      return $z;
+    };
 
     $zeilen = [];
     $mehr = ['n' => 0, 'ha' => 0.0];
@@ -234,34 +388,26 @@ class Anbauplan {
         $mehr['n'] += $w['n'];
         $mehr['ha'] += $w['ha'];
       }
-      $zeilen[] = [
-        ['data' => ['#markup' => self::marke($kultur, $m ? ' <small class="rh-mehrj">mehrjährig</small>' : '')]],
-        ['data' => $w['n'], 'class' => ['rh-zahl-r']],
-        ['data' => Aufzeichnung::z($w['ha']), 'class' => ['rh-zahl-r']],
-        ['data' => $gesamt_ha > 0 ? Aufzeichnung::z($w['ha'] * 100 / $gesamt_ha, 1) . ' %' : '', 'class' => ['rh-zahl-r']],
-      ];
+      $text = implode(', ', array_map(fn($x) => self::anbauText($x, $jahr, TRUE), array_keys($w['anbau'] ?? [])));
+      $zeilen[] = $zeile(['data' => ['#markup' => self::marke($kultur, $m && !$mitAnbau ? ' <small class="rh-mehrj">mehrjährig</small>' : '')]], $text, $w['n'], $w['ha']);
     }
     if ($offen['n']) {
-      $zeilen[] = [
-        ['data' => ['#markup' => self::marke('')]],
-        ['data' => $offen['n'], 'class' => ['rh-zahl-r']],
-        ['data' => Aufzeichnung::z($offen['ha']), 'class' => ['rh-zahl-r']],
-        ['data' => $gesamt_ha > 0 ? Aufzeichnung::z($offen['ha'] * 100 / $gesamt_ha, 1) . ' %' : '', 'class' => ['rh-zahl-r']],
-      ];
+      $zeilen[] = $zeile(['data' => ['#markup' => self::marke('')]], '', $offen['n'], $offen['ha']);
     }
-    $fuss = [[
-      ['data' => 'Gesamt (' . count($je) . ' Kulturen)', 'header' => TRUE],
-      ['data' => count($felder), 'header' => TRUE, 'class' => ['rh-zahl-r']],
-      ['data' => Aufzeichnung::z($gesamt_ha), 'header' => TRUE, 'class' => ['rh-zahl-r']],
-      ['data' => $gesamt_ha > 0 ? '100 %' : '', 'header' => TRUE, 'class' => ['rh-zahl-r']],
-    ]];
-    if ($mehr['n'] && $mehr['n'] < count($felder) - $offen['n']) {
-      $fuss[] = [
-        ['data' => 'davon mehrjährig', 'class' => ['rh-davon']],
-        ['data' => $mehr['n'], 'class' => ['rh-zahl-r', 'rh-davon']],
-        ['data' => Aufzeichnung::z($mehr['ha']), 'class' => ['rh-zahl-r', 'rh-davon']],
-        ['data' => $gesamt_ha > 0 ? Aufzeichnung::z($mehr['ha'] * 100 / $gesamt_ha, 1) . ' %' : '', 'class' => ['rh-zahl-r', 'rh-davon']],
-      ];
+
+    $kopf = $mitAnbau ? ['Kultur', 'Anbau', 'Flächen', 'Hektar', 'Anteil'] : ['Kultur', 'Flächen', 'Hektar', 'Anteil'];
+    $gesamt = $zeile(['data' => 'Gesamt (' . count($je) . ' Kulturen)'], '', count($felder), $gesamt_ha);
+    $fuss = [array_map(fn($c) => $c + ['header' => TRUE], $gesamt)];
+    if ($mitAnbau) {
+      foreach (self::ANBAU as $x) {
+        if (!empty($je_anbau[$x]['n'])) {
+          $name = ['herbst' => 'davon Herbstanbau ' . ($jahr - 1), 'fruehjahr' => 'davon Frühjahrsanbau ' . $jahr, 'mehrjaehrig' => 'davon mehrjährig'][$x];
+          $fuss[] = $zeile(['data' => $name, 'class' => ['rh-davon']], self::anbauText($x, $jahr, TRUE), $je_anbau[$x]['n'], $je_anbau[$x]['ha'], ['rh-davon']);
+        }
+      }
+    }
+    elseif ($mehr['n'] && $mehr['n'] < count($felder) - $offen['n']) {
+      $fuss[] = $zeile(['data' => 'davon mehrjährig', 'class' => ['rh-davon']], '', $mehr['n'], $mehr['ha'], ['rh-davon']);
     }
 
     return [
@@ -270,7 +416,7 @@ class Anbauplan {
       'titel' => ['#markup' => '<h2>' . Html::escape($titel) . '</h2>'],
       'tabelle' => [
         '#type' => 'table',
-        '#header' => ['Kultur', 'Flächen', 'Hektar', 'Anteil'],
+        '#header' => $kopf,
         '#rows' => $zeilen,
         '#footer' => $fuss,
         '#empty' => 'Noch keine Felder.',

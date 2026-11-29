@@ -35,18 +35,27 @@ class AnbauplanForm extends FormBase {
     $jahr = $this->jahr($jahr);
     $form_state->set('jahr', $jahr);
     $felder = Hof::felder();
-    $gespeichert = Anbauplan::laden($jahr);
+    $plan = Anbauplan::zeilen($jahr, $felder);
     $vorjahr = Anbauplan::stand($jahr - 1);
     $neu = !Anbauplan::gibtEs($jahr);
 
     $form['#attached']['library'][] = 'richterhofos/anbauplan';
     $form['#attributes']['class'][] = 'rh-anbauplan';
     $form['#cache'] = ['tags' => ['asset_list', 'plant_type', Anbauplan::CACHE_TAG]];
+    $form['#attached']['drupalSettings']['richterhofosAnbau'] = [
+      'herbst' => Anbauplan::HERBST,
+      'mehrjaehrig' => Anbauplan::MEHRJAEHRIG,
+    ];
 
     $form['reiter'] = self::reiter($jahr);
     $form['hinweis'] = [
-      '#markup' => '<p class="rh-hinweis">Trag je Feld ein, was ' . $jahr . ' angebaut wird. '
-        . ($neu ? 'Mehrjährige Kulturen (Dauergrünland, Kleegras, Klee, Luzerne, Blühflächen) sind aus ' . ($jahr - 1) . ' übernommen (gelb) – einfach überschreiben, wenn umgebrochen wird. ' : '')
+      '#markup' => '<div class="rh-erntejahr"><strong>Erntejahr ' . $jahr . '</strong>: '
+        . '🍂 im <b>Herbst ' . ($jahr - 1) . '</b> gesät (Wintergetreide, Winterraps …) · '
+        . '🌱 im <b>Frühjahr ' . $jahr . '</b> gesät (Mais, Soja, Sommergetreide …) · '
+        . '♾ <b>mehrjährig</b> (Grünland, Klee, Luzerne).</div>'
+        . '<p class="rh-hinweis">Trag je Feld ein, was ' . $jahr . ' geerntet wird. Die Spalte „Anbau“ füllt sich nach der Kultur von selbst und lässt sich ändern. '
+        . 'Im Herbst schon gesätes Wintergetreide ist eingetragen (blau). '
+        . ($neu ? 'Mehrjährige Kulturen aus ' . ($jahr - 1) . ' sind übernommen (gelb) – überschreiben, wenn umgebrochen wird. ' : '')
         . 'Mehrere Felder auf einmal: links anhaken, oben Kultur eintragen, „Für markierte eintragen“.</p>',
     ];
 
@@ -70,7 +79,7 @@ class AnbauplanForm extends FormBase {
       '#type' => 'table',
       '#header' => [
         ['data' => Markup::create('<input type="checkbox" class="rh-alle-felder" title="Alle markieren">'), 'class' => ['rh-spalte-wahl']],
-        'Feld', 'Hektar', 'Vorjahr ' . ($jahr - 1), 'Kultur ' . $jahr, 'Sorte / Notiz',
+        'Feld', 'Hektar', 'Vorjahr ' . ($jahr - 1), 'Kultur (Ernte ' . $jahr . ')', 'Anbau', 'Sorte / Notiz',
       ],
       '#empty' => 'Noch keine Felder in farmOS.',
       '#attributes' => ['class' => ['rh-tabelle', 'rh-plantabelle']],
@@ -78,16 +87,13 @@ class AnbauplanForm extends FormBase {
     ];
     foreach ($felder as $id => $feld) {
       $vj = $vorjahr[$id] ?? '';
-      $zeile = $gespeichert[$id] ?? [];
-      $kultur = (string) ($zeile['kultur'] ?? '');
-      $uebernommen = FALSE;
-      if ($neu && $kultur === '' && Anbauplan::istMehrjaehrig($vj)) {
-        $kultur = $vj;
-        $uebernommen = TRUE;
-      }
+      $zeile = $plan[$id];
+      $kultur = $zeile['kultur'];
+      $uebernommen = $zeile['quelle'] === 'vorjahr';
+      $gesaet = $zeile['quelle'] === 'gesaet';
       $ha = Aufzeichnung::feldgroesse($feld);
       $form['felder'][$id] = [
-        '#attributes' => ['class' => $uebernommen ? ['rh-uebernommen'] : []],
+        '#attributes' => ['class' => array_filter([$uebernommen ? 'rh-uebernommen' : '', $gesaet ? 'rh-gesaet' : ''])],
         'wahl' => [
           '#type' => 'checkbox',
           '#title' => 'markieren',
@@ -108,13 +114,23 @@ class AnbauplanForm extends FormBase {
           '#size' => 22,
           '#maxlength' => 80,
           '#attributes' => ['list' => 'rh-kulturen', 'autocomplete' => 'off', 'class' => ['rh-plan-kultur']],
-          '#description' => $uebernommen ? 'aus ' . ($jahr - 1) . ' übernommen' : NULL,
+          '#description' => $uebernommen ? 'aus ' . ($jahr - 1) . ' übernommen' : ($gesaet ? 'schon gesät' : NULL),
+        ],
+        'anbau' => [
+          '#type' => 'select',
+          '#title' => 'Anbau',
+          '#title_display' => 'invisible',
+          '#options' => Anbauplan::anbauOptionen($jahr),
+          '#empty_option' => '–',
+          '#empty_value' => '',
+          '#default_value' => $zeile['anbau'],
+          '#attributes' => ['class' => ['rh-plan-anbau']],
         ],
         'notiz' => [
           '#type' => 'textfield',
           '#title' => 'Notiz',
           '#title_display' => 'invisible',
-          '#default_value' => (string) ($zeile['notiz'] ?? ''),
+          '#default_value' => $zeile['notiz'],
           '#size' => 18,
           '#maxlength' => 120,
         ],
@@ -137,8 +153,7 @@ class AnbauplanForm extends FormBase {
     ];
 
     // Zusammenfassung des gespeicherten Stands.
-    $zuordnung = $neu ? Anbauplan::uebernahme($jahr) : array_map(fn($z) => (string) ($z['kultur'] ?? ''), $gespeichert);
-    $form['zusammenfassung'] = Anbauplan::zusammenfassung($zuordnung, $felder, 'Zusammenfassung ' . $jahr . ($neu ? ' (Vorschlag, noch nicht gespeichert)' : ''));
+    $form['zusammenfassung'] = Anbauplan::zusammenfassung(array_map(fn($z) => $z['kultur'], $plan), $felder, 'Zusammenfassung Erntejahr ' . $jahr . ($neu ? ' (Vorschlag, noch nicht gespeichert)' : ''), array_map(fn($z) => $z['anbau'], $plan), $jahr);
     $form['zusammenfassung']['#weight'] = 200;
 
     return $form;
@@ -150,10 +165,14 @@ class AnbauplanForm extends FormBase {
     foreach ((array) $form_state->getValue('felder') as $id => $zeile) {
       $kultur = trim(preg_replace('/\s+/u', ' ', (string) ($zeile['kultur'] ?? '')));
       $notiz = trim((string) ($zeile['notiz'] ?? ''));
+      $anbau = (string) ($zeile['anbau'] ?? '');
       if ($kultur === '' && $notiz === '') {
         continue;
       }
-      $plan[(int) $id] = ['kultur' => $kultur, 'notiz' => $notiz];
+      if ($kultur !== '' && !in_array($anbau, Anbauplan::ANBAU, TRUE)) {
+        $anbau = Anbauplan::anbauzeit($kultur);
+      }
+      $plan[(int) $id] = ['kultur' => $kultur, 'anbau' => $kultur === '' ? '' : $anbau, 'notiz' => $notiz];
     }
     Anbauplan::speichern($jahr, $plan);
     $n = count(array_filter($plan, fn($z) => $z['kultur'] !== ''));

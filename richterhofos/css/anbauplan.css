@@ -101,3 +101,31 @@ button.rh-knopf { border: 0; font: inherit; cursor: pointer; }
   .rh-planhero, .rh-knopfreihe { display: none !important; }
   .rh-kulturkachel, .rh-kmarke { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* Erntejahr / Anbauzeitpunkt (ab 1.8). */
+.rh-erntejahr { margin: 0 0 .6rem; padding: .6rem .9rem; border-radius: 10px; background: #f4f7f5; border: 1px solid #dfe6e1; }
+.rh-abschnitt small { font-size: .85rem; font-weight: 500; color: #66736a; margin-left: .4rem; }
+.rh-termine { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: .75rem; margin: 0 0 1.5rem; }
+.rh-termin { display: flex; flex-direction: column; gap: .25rem; padding: .9rem 1.1rem; border-radius: 14px; border: 1px solid var(--t); border-top: 6px solid var(--t); background: var(--t-hell); color: #1f2a22 !important; text-decoration: none !important; transition: transform .12s, box-shadow .12s; }
+.rh-termin:hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(0,0,0,.08); }
+.rh-termin.is-aktiv { box-shadow: 0 0 0 3px var(--t); }
+.rh-termin--herbst { --t: #c46a2f; --t-hell: #fbeee4; }
+.rh-termin--fruehjahr { --t: #4f9a4a; --t-hell: #eaf5e7; }
+.rh-termin--mehrjaehrig { --t: #2f8a9a; --t-hell: #e3f2f4; }
+.rh-termin__titel { font-size: 1.15rem; font-weight: 700; }
+.rh-termin__unter { font-size: .8rem; color: #66736a; }
+.rh-termin__zahl { font-size: .95rem; }
+.rh-termin__kulturen { font-size: .85rem; color: #3b4a40; }
+.rh-anbauzelle { white-space: nowrap; }
+.rh-gesaet-marke { margin-left: .3rem; padding: .05rem .45rem; border-radius: 999px; background: #e2ecfa; color: #1d3e70; font-size: .75rem; font-weight: 600; }
+.rh-plantabelle tr.rh-gesaet .rh-plan-kultur { background: #e2ecfa; }
+.rh-plantabelle .form-select { min-width: 9.5rem; }
+.rh-plan-termine { margin-top: .35rem; font-size: .9rem; }
+
+.gin--dark-mode .rh-erntejahr { background: #1d2420; border-color: #34403a; }
+.gin--dark-mode .rh-termin { background: #1d2420; color: #e4ece6 !important; }
+.gin--dark-mode .rh-termin__kulturen { color: #c2cec5; }
+.gin--dark-mode .rh-plantabelle tr.rh-gesaet .rh-plan-kultur { background: #1d2a3a; }
+@media print {
+  .rh-termin { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
