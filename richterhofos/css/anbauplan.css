@@ -1,9 +1,15 @@
+/* Knöpfe auch außerhalb der Hof-Startseite grün (Variablen waren nur in .rh-start). */
+:root { --rh-gruen: #2f6b3a; --rh-gruen-hell: #e7f1e8; --rh-linie: #e3e8e4; }
+.rh-knopf--haupt { background: #2f6b3a; color: #fff !important; }
+.rh-knopfreihe { display: flex; flex-wrap: wrap; gap: .5rem; }
+button.rh-knopf { border: 0; font: inherit; cursor: pointer; }
+
 /* richterhofOS – Anbauplan und Reiter Jetzt/Plan. */
 .rh-reiter { display: flex; flex-wrap: wrap; gap: .25rem; margin: 0 0 1rem; border-bottom: 2px solid #dfe6e1; }
 .rh-reiter__tab { padding: .55rem 1rem; border-radius: 10px 10px 0 0; color: #3b4a40 !important; text-decoration: none !important; font-weight: 600; margin-bottom: -2px; border-bottom: 2px solid transparent; }
 .rh-reiter__tab:hover { background: #f1f5f2; }
 .rh-reiter__tab.is-aktiv { color: #2f6b3a !important; border-bottom-color: #2f6b3a; background: #f1f5f2; }
-.rh-reiter__tab.is-neu::after { content: " +"; color: #66736a; }
+.rh-reiter__tab small { margin-left: .35rem; padding: .1rem .45rem; border-radius: 999px; background: #eef1ef; color: #66736a; font-size: .72rem; font-weight: 600; vertical-align: middle; }
 
 .rh-sammel { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .6rem; padding: .75rem 1rem; margin: 0 0 1rem; border: 1px solid #dfe6e1; border-radius: 12px; background: #f7faf8; }
 .rh-sammel .form-item { margin: 0; }
@@ -33,4 +39,65 @@
 
 @media print {
   .rh-reiter, .rh-sammel, .rh-plan-live, .rh-kopfzeile .rh-knopf { display: none !important; }
+}
+
+/* Kulturfarben – gleiche Farbe für dieselbe Kultur überall. */
+.rh-kmarke { display: inline-block; padding: .15rem .6rem; border-radius: 999px; font-weight: 600; font-size: .9rem; line-height: 1.5; background: var(--k-hell); color: var(--k-dunkel); border: 1px solid var(--k); white-space: nowrap; }
+.rh-kmarke--blass { font-weight: 500; opacity: .8; border-style: dashed; }
+.rh-k-gras       { --k: #4f9a4a; --k-hell: #e3f2df; --k-dunkel: #24561f; }
+.rh-k-klee       { --k: #2f9a8a; --k-hell: #dcf2ee; --k-dunkel: #155247; }
+.rh-k-mais       { --k: #d9a400; --k-hell: #fff4cc; --k-dunkel: #6b5000; }
+.rh-k-getreide   { --k: #c4862f; --k-hell: #f9ead2; --k-dunkel: #6b4410; }
+.rh-k-oel        { --k: #e0c000; --k-hell: #fffad0; --k-dunkel: #5e5000; }
+.rh-k-leguminose { --k: #8aa23a; --k-hell: #eff5d8; --k-dunkel: #44531a; }
+.rh-k-hack       { --k: #9a6a4a; --k-hell: #f3e6dc; --k-dunkel: #553620; }
+.rh-k-blueh      { --k: #c95c9e; --k-hell: #fbe3f1; --k-dunkel: #6e1f50; }
+.rh-k-brache     { --k: #8a948d; --k-hell: #eef1ef; --k-dunkel: #3f4842; }
+.rh-k-x0         { --k: #4a7bc4; --k-hell: #e2ecfa; --k-dunkel: #1d3e70; }
+.rh-k-x1         { --k: #8a5cc4; --k-hell: #eee5fa; --k-dunkel: #43206e; }
+.rh-k-x2         { --k: #c4564a; --k-hell: #fae4e1; --k-dunkel: #6e221a; }
+.rh-k-x3         { --k: #3f8fa8; --k-hell: #ddeff5; --k-dunkel: #164a5b; }
+.rh-k-offen      { --k: #b5bdb7; --k-hell: #fff; --k-dunkel: #66736a; }
+.rh-kmarke.rh-k-offen { border-style: dashed; font-weight: 500; }
+
+/* Noch kein Plan: großer Hinweis mit Knopf. */
+.rh-planhero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem 2rem; margin: 0 0 1.25rem; padding: 1.25rem 1.5rem; border-radius: 16px; background: linear-gradient(135deg, #e7f1e8, #f6faf6); border: 1px solid #b9d8bf; }
+.rh-planhero h2 { margin: 0 0 .35rem; font-size: 1.3rem; color: #24561f; }
+.rh-planhero p { margin: 0; max-width: 52rem; }
+.rh-planhero .rh-knopf { font-size: 1.05rem; padding: .8rem 1.4rem; }
+
+/* Fortschritt */
+.rh-fortschritt { margin: 0 0 1.5rem; }
+.rh-fortschritt__text { margin-bottom: .4rem; }
+.rh-balken--gross { height: 14px; }
+.rh-fortschritt.is-fertig .rh-fortschritt__text { color: #24561f; }
+
+/* Kacheln je Kultur */
+.rh-abschnitt { font-size: 1.2rem; margin: 0 0 .6rem; }
+.rh-kulturkacheln { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: .75rem; margin: 0 0 1rem; }
+.rh-kulturkachel { display: flex; flex-direction: column; gap: .3rem; padding: .8rem 1rem .9rem 1.1rem; border-radius: 14px; background: var(--k-hell); border: 1px solid var(--k); border-left: 7px solid var(--k); color: #1f2a22 !important; text-decoration: none !important; transition: transform .12s, box-shadow .12s; }
+.rh-kulturkachel:hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(0,0,0,.08); }
+.rh-kulturkachel.is-aktiv { box-shadow: 0 0 0 3px var(--k); }
+.rh-kulturkachel.rh-k-offen { background: #fafbfa; border-style: dashed; border-left-style: solid; }
+.rh-kulturkachel__name { font-size: 1.1rem; font-weight: 700; color: var(--k-dunkel); }
+.rh-kulturkachel__name small { font-size: .72rem; font-weight: 600; padding: .05rem .4rem; border-radius: 999px; background: rgba(255,255,255,.7); vertical-align: middle; }
+.rh-kulturkachel__zahl { font-size: .92rem; }
+.rh-kulturkachel__felder { font-size: .82rem; color: #4b5a50; line-height: 1.35; }
+
+/* Tabelle je Feld */
+.rh-planansicht caption { text-align: left; font-weight: 700; padding: .25rem 0 .5rem; }
+.rh-planansicht .rh-pfeilzelle { width: 2rem; text-align: center; color: #8a948d; }
+.rh-planansicht tr.rh-zeile-offen td { background: #fffbf0; }
+
+.gin--dark-mode .rh-planhero { background: #1d2a20; border-color: #34503b; }
+.gin--dark-mode .rh-planhero h2 { color: #8fd19c; }
+.gin--dark-mode .rh-kulturkachel { background: #1d2420; color: #e4ece6 !important; }
+.gin--dark-mode .rh-kulturkachel__name { color: var(--k); }
+.gin--dark-mode .rh-kulturkachel__felder { color: #aab6ad; }
+.gin--dark-mode .rh-kmarke { background: transparent; color: var(--k); }
+.gin--dark-mode .rh-planansicht tr.rh-zeile-offen td { background: #2a2618; }
+
+@media print {
+  .rh-planhero, .rh-knopfreihe { display: none !important; }
+  .rh-kulturkachel, .rh-kmarke { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

@@ -94,8 +94,13 @@ class ListenController extends ControllerBase {
     // Zusammenfassung je Kulturart.
     $je_art = [];
     $leer = 0;
+    $nutzung = Anbauplan::nutzungJeFeld($felder);
     foreach ($felder as $id => $feld) {
       if (empty($kulturen[$id])) {
+        if (isset($nutzung[$id])) {
+          $je_art[$nutzung[$id]] = ($je_art[$nutzung[$id]] ?? 0) + 1;
+          continue;
+        }
         $leer++;
         continue;
       }
@@ -121,8 +126,11 @@ class ListenController extends ControllerBase {
     foreach ($felder as $id => $feld) {
       $hier = $kulturen[$id] ?? [];
       $arten = array_unique(array_column($hier, 'art'));
+      if (!$hier && isset($nutzung[$id])) {
+        $arten = [$nutzung[$id]];
+      }
       $ist_blueh = isset($blueh[(string) $id]);
-      if ($filter === '-' && $hier) {
+      if ($filter === '-' && $arten) {
         continue;
       }
       if ($filter === 'bluehflaeche') {
@@ -149,7 +157,7 @@ class ListenController extends ControllerBase {
         }
         $zeilen[] = [
           ['data' => $feldzelle, 'class' => ['rh-feld']],
-          ['data' => ['#markup' => '<span class="rh-marke">' . Html::escape(implode(', ', $arten)) . '</span>']],
+          ['data' => ['#markup' => implode(' ', array_map([Anbauplan::class, 'marke'], $arten))]],
           ['data' => ['#markup' => implode('<br>', $namen)]],
           implode(', ', array_unique($seit)),
           ['data' => $schalter],
@@ -158,7 +166,7 @@ class ListenController extends ControllerBase {
       else {
         $zeilen[] = [
           ['data' => $feldzelle, 'class' => ['rh-feld']],
-          ['data' => ['#markup' => '<span class="rh-leer">–</span>']],
+          ['data' => ['#markup' => $arten ? Anbauplan::marke($arten[0]) . ' <small class="rh-mehrj">laut Mehrfachantrag</small>' : '<span class="rh-leer">–</span>']],
           '',
           '',
           ['data' => $schalter],
@@ -190,7 +198,7 @@ class ListenController extends ControllerBase {
   }
 
   /**
-   * /kulturen?jahr=2027 – Anbauplan ansehen.
+   * /kulturen?jahr=2027 – Anbauplan ansehen: Kacheln je Kultur, Tabelle je Feld.
    */
   protected function plan(int $jahr, string $filter): array {
     $felder = Hof::felder();
@@ -200,79 +208,145 @@ class ListenController extends ControllerBase {
     $da = Anbauplan::gibtEs($jahr);
 
     $zuordnung = [];
+    $ha = [];
     foreach ($felder as $id => $feld) {
       $k = (string) ($gespeichert[$id]['kultur'] ?? '');
       if (!$da && isset($vorschlag[$id])) {
         $k = $vorschlag[$id];
       }
       $zuordnung[$id] = $k;
+      $ha[$id] = (float) Aufzeichnung::feldgroesse($feld);
     }
+    $gesamt_ha = array_sum($ha);
 
+    // Kacheln je Kultur.
     $je = [];
-    foreach ($zuordnung as $k) {
-      if ($k !== '') {
-        $je[$k] = ($je[$k] ?? 0) + 1;
-      }
+    foreach ($zuordnung as $id => $k) {
+      $schluessel = $k === '' ? '-' : $k;
+      $je[$schluessel]['felder'][] = (string) $felder[$id]->label();
+      $je[$schluessel]['ha'] = ($je[$schluessel]['ha'] ?? 0) + $ha[$id];
     }
-    ksort($je, SORT_NATURAL | SORT_FLAG_CASE);
-    $leer = count(array_filter($zuordnung, fn($k) => $k === ''));
+    $offen = $je['-'] ?? NULL;
+    unset($je['-']);
+    uksort($je, fn($x, $y) => ($je[$y]['ha'] <=> $je[$x]['ha']) ?: strnatcasecmp($x, $y));
+    $karten = [];
+    foreach ($je as $k => $w) {
+      $karten[] = $this->kachel($jahr, $k, $k, Anbauplan::farbe($k), $w, $gesamt_ha, $filter, Anbauplan::istMehrjaehrig($k));
+    }
+    if ($offen) {
+      $karten[] = $this->kachel($jahr, '-', 'noch offen', 'rh-k-offen', $offen, $gesamt_ha, $filter, FALSE);
+    }
 
+    $geplant_n = count(array_filter($zuordnung, fn($k) => $k !== ''));
+    $geplant_ha = array_sum(array_intersect_key($ha, array_filter($zuordnung, fn($k) => $k !== '')));
+    $prozent = count($felder) ? (int) round($geplant_n * 100 / count($felder)) : 0;
+
+    // Tabelle je Feld.
     $zeilen = [];
     foreach ($felder as $id => $feld) {
       $k = $zuordnung[$id];
-      if ($filter === '-' && $k !== '') {
-        continue;
-      }
-      if ($filter !== '' && $filter !== '-' && $k !== $filter) {
+      if (($filter === '-' && $k !== '') || ($filter !== '' && $filter !== '-' && $k !== $filter)) {
         continue;
       }
       $url = Hof::link($feld);
       $vj = $vorjahr[$id] ?? '';
-      $wechsel = $k !== '' && $vj !== '' && mb_strtolower($k) !== mb_strtolower($vj);
+      $gleich = $k !== '' && mb_strtolower($k) === mb_strtolower($vj);
       $zeilen[] = [
-        ['data' => $url ? Link::fromTextAndUrl($feld->label(), Url::fromUserInput($url)) : $feld->label(), 'class' => ['rh-feld']],
-        ['data' => Aufzeichnung::z(Aufzeichnung::feldgroesse($feld)), 'class' => ['rh-zahl-r']],
-        ['data' => ['#markup' => $vj !== '' ? Html::escape($vj) : '<span class="rh-leer">–</span>']],
-        ['data' => ['#markup' => $k !== ''
-          ? '<span class="rh-marke">' . Html::escape($k) . '</span>' . (Anbauplan::istMehrjaehrig($k) && !$wechsel && $vj !== '' ? ' <small class="rh-mehrj">bleibt</small>' : '')
-          : '<span class="rh-leer">noch offen</span>',
-        ]],
-        Html::escape((string) ($gespeichert[$id]['notiz'] ?? '')),
+        'data' => [
+          ['data' => $url ? Link::fromTextAndUrl($feld->label(), Url::fromUserInput($url)) : $feld->label(), 'class' => ['rh-feld']],
+          ['data' => Aufzeichnung::z($ha[$id] ?: NULL), 'class' => ['rh-zahl-r']],
+          ['data' => ['#markup' => $vj !== '' ? '<span class="rh-kmarke rh-kmarke--blass ' . Anbauplan::farbe($vj) . '">' . Html::escape($vj) . '</span>' : '<span class="rh-leer">–</span>']],
+          ['data' => ['#markup' => $gleich ? '<span class="rh-pfeil" title="bleibt gleich">＝</span>' : '<span class="rh-pfeil">→</span>'], 'class' => ['rh-pfeilzelle']],
+          ['data' => ['#markup' => Anbauplan::marke($k)]],
+          Html::escape((string) ($gespeichert[$id]['notiz'] ?? '')),
+        ],
+        'class' => $k === '' ? ['rh-zeile-offen'] : [],
       ];
     }
 
-    $chips = [
-      '#type' => 'inline_template',
-      '#template' => '<nav class="rh-chips" aria-label="Nach Kultur filtern">'
-        . '<a class="rh-chip{{ filter == \'\' ? \' is-aktiv\' }}" href="?jahr={{ jahr }}">Alle <b>{{ alle }}</b></a>'
-        . '{% for art, n in arten %}<a class="rh-chip{{ filter == art ? \' is-aktiv\' }}" href="?jahr={{ jahr }}&amp;kultur={{ art|url_encode }}">{{ art }} <b>{{ n }}</b></a>{% endfor %}'
-        . '{% if leer %}<a class="rh-chip{{ filter == \'-\' ? \' is-aktiv\' }}" href="?jahr={{ jahr }}&amp;kultur=-">noch offen <b>{{ leer }}</b></a>{% endif %}'
-        . '<button type="button" class="rh-chip rh-drucken">Drucken</button></nav>',
-      '#context' => ['jahr' => $jahr, 'filter' => $filter, 'alle' => count($felder), 'arten' => $je, 'leer' => $leer],
-    ];
-
-    return [
+    $build = [
       '#title' => 'Anbauplan ' . $jahr,
       '#attached' => ['library' => ['richterhofos/anbauplan']],
       '#cache' => ['tags' => ['asset_list', 'log_list', 'config:flag_list', Anbauplan::CACHE_TAG], 'contexts' => ['url.query_args', 'user']],
       'reiter' => AnbauplanForm::reiter($jahr),
-      'kopf' => [
+    ];
+
+    if (!$da) {
+      $vorgeschlagen = count($vorschlag ? array_intersect_key($vorschlag, $felder) : []);
+      $build['hero'] = [
+        '#type' => 'container',
+        '#attributes' => ['class' => ['rh-planhero']],
+        'text' => ['#type' => 'inline_template',
+          '#template' => '<div><h2>Anbauplan {{ jahr }} ist noch nicht angelegt</h2><p>{% if v %}<strong>{{ v }} Felder</strong> mit mehrjährigen Kulturen (z. B. Dauergrünland) sind schon vorgeschlagen. {% endif %}Für <strong>{{ offen }} Felder</strong> fehlt noch die Kultur. Leg fest, was {{ jahr }} wo angebaut wird – speichern, fertig.</p></div>',
+          '#context' => ['jahr' => $jahr, 'v' => $vorgeschlagen, 'offen' => count($felder) - $vorgeschlagen],
+        ],
+        'knopf' => $this->planKnopf($jahr, 'Anbauplan ' . $jahr . ' erstellen'),
+      ];
+    }
+    else {
+      $build['kopf'] = [
         '#type' => 'container',
         '#attributes' => ['class' => ['rh-kopfzeile']],
-        'hinweis' => ['#markup' => '<p class="rh-hinweis">' . ($da
-          ? 'Geplant: was ' . $jahr . ' auf welchem Feld stehen soll.'
-          : 'Für ' . $jahr . ' ist noch nichts gespeichert. Mehrjährige Kulturen aus ' . ($jahr - 1) . ' sind schon vorgeschlagen.') . '</p>'],
-        'plan' => $this->planKnopf($jahr, $da ? 'Plan bearbeiten' : '+ Anbauplan ' . $jahr . ' erstellen'),
-      ],
-      'chips' => $chips,
-      'tabelle' => [
-        '#type' => 'table',
-        '#header' => ['Feld', 'Hektar', 'Vorjahr ' . ($jahr - 1), 'Kultur ' . $jahr, 'Sorte / Notiz'],
-        '#rows' => $zeilen,
-        '#empty' => 'Keine Felder gefunden.',
-        '#attributes' => ['class' => ['rh-tabelle']],
-      ],
-      'zusammenfassung' => Anbauplan::zusammenfassung($zuordnung, $felder, 'Zusammenfassung Anbauplan ' . $jahr . ($da ? '' : ' (Vorschlag)')),
+        'hinweis' => ['#markup' => '<p class="rh-hinweis">Was ' . $jahr . ' auf welchem Feld stehen soll. Klick auf eine Kultur zeigt nur deren Felder.</p>'],
+        'knoepfe' => [
+          '#type' => 'container',
+          '#attributes' => ['class' => ['rh-knopfreihe']],
+          'drucken' => ['#type' => 'inline_template', '#template' => '<button type="button" class="rh-knopf rh-drucken">Drucken</button>'],
+          'plan' => $this->planKnopf($jahr, 'Plan bearbeiten'),
+        ],
+      ];
+    }
+
+    $build['fortschritt'] = [
+      '#type' => 'inline_template',
+      '#template' => '<div class="rh-fortschritt{{ fertig ? \' is-fertig\' }}">'
+        . '<div class="rh-fortschritt__text"><strong>{{ n }} von {{ alle }} Feldern {{ da ? \'geplant\' : \'vorgeschlagen\' }}</strong> · {{ ha }} von {{ gha }} ha{% if fertig %} · ✓ alles geplant{% endif %}</div>'
+        . '<div class="rh-balken rh-balken--gross"><span style="width: {{ p }}%"></span></div></div>',
+      '#context' => ['n' => $geplant_n, 'alle' => count($felder), 'da' => $da, 'ha' => Aufzeichnung::z($geplant_ha), 'gha' => Aufzeichnung::z($gesamt_ha), 'p' => $prozent, 'fertig' => $geplant_n === count($felder) && $felder],
+    ];
+
+    $build['karten'] = [
+      '#type' => 'inline_template',
+      '#template' => '<h2 class="rh-abschnitt">Kulturen {{ jahr }}</h2><div class="rh-kulturkacheln">{% for k in karten %}'
+        . '<a class="rh-kulturkachel {{ k.klasse }}{{ k.aktiv ? \' is-aktiv\' }}" href="{{ k.url }}">'
+        . '<span class="rh-kulturkachel__name">{{ k.name }}{% if k.mehrj %} <small>mehrjährig</small>{% endif %}</span>'
+        . '<span class="rh-kulturkachel__zahl"><b>{{ k.n }}</b> {{ k.n == 1 ? \'Feld\' : \'Felder\' }} · <b>{{ k.ha }}</b> ha · {{ k.anteil }} %</span>'
+        . '<span class="rh-kulturkachel__felder">{{ k.felder }}</span>'
+        . '</a>{% endfor %}</div>'
+        . '{% if filter %}<p><a class="rh-chip" href="?jahr={{ jahr }}">× Filter aufheben – alle Felder zeigen</a></p>{% endif %}',
+      '#context' => ['jahr' => $jahr, 'karten' => $karten, 'filter' => $filter],
+    ];
+
+    $build['tabelle'] = [
+      '#type' => 'table',
+      '#caption' => $filter !== '' ? 'Felder: ' . ($filter === '-' ? 'noch offen' : $filter) : 'Alle Felder',
+      '#header' => ['Feld', 'Hektar', 'Vorjahr ' . ($jahr - 1), '', 'Kultur ' . $jahr, 'Sorte / Notiz'],
+      '#rows' => $zeilen,
+      '#empty' => 'Keine Felder gefunden.',
+      '#attributes' => ['class' => ['rh-tabelle', 'rh-planansicht']],
+    ];
+    $build['zusammenfassung'] = Anbauplan::zusammenfassung($zuordnung, $felder, 'Zusammenfassung Anbauplan ' . $jahr . ($da ? '' : ' (Vorschlag)'));
+    return $build;
+  }
+
+  /**
+   * Daten einer Kultur-Kachel.
+   */
+  protected function kachel(int $jahr, string $filterwert, string $name, string $klasse, array $w, float $gesamt_ha, string $filter, bool $mehrj): array {
+    $namen = $w['felder'];
+    natcasesort($namen);
+    $namen = array_values($namen);
+    $text = implode(', ', array_slice($namen, 0, 8)) . (count($namen) > 8 ? ' … und ' . (count($namen) - 8) . ' weitere' : '');
+    return [
+      'name' => $name,
+      'klasse' => $klasse,
+      'n' => count($namen),
+      'ha' => Aufzeichnung::z($w['ha']),
+      'anteil' => $gesamt_ha > 0 ? Aufzeichnung::z($w['ha'] * 100 / $gesamt_ha, 0) : '0',
+      'felder' => $text,
+      'mehrj' => $mehrj,
+      'aktiv' => $filter === $filterwert,
+      'url' => Url::fromRoute('richterhofos.kulturen', [], ['query' => ['jahr' => $jahr, 'kultur' => $filterwert]])->toString(),
     ];
   }
 

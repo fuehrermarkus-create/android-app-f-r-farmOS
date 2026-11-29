@@ -107,7 +107,63 @@ class Anbauplan {
     foreach (Hof::bluehflaechen() as $id) {
       $stand[$id] ??= 'Blühfläche';
     }
+    $stand += self::nutzungJeFeld();
     return $stand;
+  }
+
+  /**
+   * Grünland laut Feldnotiz (z. B. „Nutzungsart G – Grünland“ aus dem
+   * Mehrfachantrag-Import) → [Feld-ID => 'Dauergrünland'].
+   */
+  public static function nutzungJeFeld(?array $felder = NULL): array {
+    $ergebnis = [];
+    foreach ($felder ?? Hof::felder() as $id => $feld) {
+      $notiz = $feld->hasField('notes') ? (string) $feld->get('notes')->value : '';
+      if (preg_match('/Nutzungsart\s*G\b|Dauergrünland|Grünland/iu', strip_tags($notiz))) {
+        $ergebnis[$id] = 'Dauergrünland';
+      }
+    }
+    return $ergebnis;
+  }
+
+  /**
+   * CSS-Klasse für die Farbe einer Kultur.
+   */
+  public static function farbe(?string $kultur): string {
+    $k = mb_strtolower(trim((string) $kultur));
+    $gruppen = [
+      'klee' => ['klee', 'luzerne', 'ackerfutter', 'feldfutter'],
+      'gras' => ['grünland', 'wiese', 'weide', 'egart', 'gras'],
+      'mais' => ['mais'],
+      'getreide' => ['weizen', 'gerste', 'roggen', 'triticale', 'hafer', 'dinkel', 'getreide', 'emmer'],
+      'oel' => ['raps', 'sonnenblume', 'lein', 'mohn', 'kürbis'],
+      'leguminose' => ['soja', 'bohne', 'erbse', 'linse', 'lupine'],
+      'hack' => ['rübe', 'kartoffel', 'erdäpfel', 'gemüse'],
+      'blueh' => ['blüh', 'biodivers'],
+      'brache' => ['brache', 'zwischenfrucht', 'begrünung'],
+    ];
+    if ($k === '') {
+      return 'rh-k-offen';
+    }
+    foreach ($gruppen as $klasse => $teile) {
+      foreach ($teile as $t) {
+        if (str_contains($k, $t)) {
+          return 'rh-k-' . $klasse;
+        }
+      }
+    }
+    return 'rh-k-x' . (crc32($k) % 4);
+  }
+
+  /**
+   * Farbige Marke für eine Kultur (HTML).
+   */
+  public static function marke(?string $kultur, string $zusatz = ''): string {
+    $kultur = trim((string) $kultur);
+    if ($kultur === '') {
+      return '<span class="rh-kmarke rh-k-offen">noch offen</span>';
+    }
+    return '<span class="rh-kmarke ' . self::farbe($kultur) . '">' . Html::escape($kultur) . '</span>' . $zusatz;
   }
 
   /**
@@ -179,7 +235,7 @@ class Anbauplan {
         $mehr['ha'] += $w['ha'];
       }
       $zeilen[] = [
-        ['data' => ['#markup' => '<span class="rh-marke">' . Html::escape($kultur) . '</span>' . ($m ? ' <small class="rh-mehrj">mehrjährig</small>' : '')]],
+        ['data' => ['#markup' => self::marke($kultur, $m ? ' <small class="rh-mehrj">mehrjährig</small>' : '')]],
         ['data' => $w['n'], 'class' => ['rh-zahl-r']],
         ['data' => Aufzeichnung::z($w['ha']), 'class' => ['rh-zahl-r']],
         ['data' => $gesamt_ha > 0 ? Aufzeichnung::z($w['ha'] * 100 / $gesamt_ha, 1) . ' %' : '', 'class' => ['rh-zahl-r']],
@@ -187,7 +243,7 @@ class Anbauplan {
     }
     if ($offen['n']) {
       $zeilen[] = [
-        ['data' => ['#markup' => '<span class="rh-leer">noch nicht geplant</span>']],
+        ['data' => ['#markup' => self::marke('')]],
         ['data' => $offen['n'], 'class' => ['rh-zahl-r']],
         ['data' => Aufzeichnung::z($offen['ha']), 'class' => ['rh-zahl-r']],
         ['data' => $gesamt_ha > 0 ? Aufzeichnung::z($offen['ha'] * 100 / $gesamt_ha, 1) . ' %' : '', 'class' => ['rh-zahl-r']],

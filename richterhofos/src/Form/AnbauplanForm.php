@@ -97,7 +97,7 @@ class AnbauplanForm extends FormBase {
         'feld' => ['#markup' => '<strong>' . Html::escape((string) $feld->label()) . '</strong>'],
         'ha' => ['#markup' => '<span class="rh-ha" data-ha="' . ($ha ?? 0) . '">' . Aufzeichnung::z($ha) . '</span>'],
         'vorjahr' => ['#markup' => $vj !== ''
-          ? '<span class="rh-vorjahr" data-kultur="' . Html::escape($vj) . '">' . Html::escape($vj) . '</span>'
+          ? '<span class="rh-vorjahr rh-kmarke rh-kmarke--blass ' . Anbauplan::farbe($vj) . '" data-kultur="' . Html::escape($vj) . '">' . Html::escape($vj) . '</span>'
           : '<span class="rh-leer">–</span>',
         ],
         'kultur' => [
@@ -188,7 +188,7 @@ class AnbauplanForm extends FormBase {
     }
     return [
       '#type' => 'inline_template',
-      '#template' => '<nav class="rh-reiter" aria-label="Jahr">{% for e in eintraege %}<a class="rh-reiter__tab{{ e.aktiv ? \' is-aktiv\' }}{{ e.neu ? \' is-neu\' }}" href="{{ e.url }}">{{ e.text }}</a>{% endfor %}</nav>',
+      '#template' => '<nav class="rh-reiter" aria-label="Jahr">{% for e in eintraege %}<a class="rh-reiter__tab{{ e.aktiv ? \' is-aktiv\' }}{{ e.neu ? \' is-neu\' }}" href="{{ e.url }}">{{ e.text }}{% if e.neu %} <small>noch leer</small>{% endif %}</a>{% endfor %}</nav>',
       '#context' => ['eintraege' => $eintraege],
     ];
   }
